@@ -1,0 +1,15 @@
+{
+  "name": "Casslock",
+  "short_name": "Casslock",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121412",
+  "theme_color": "#121412",
+  "icons": [
+    {
+      "src": "/logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}
