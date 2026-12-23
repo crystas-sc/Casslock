@@ -75,7 +75,7 @@ export function validateEnvelope(value: unknown): Envelope {
     throw new Error("Unsupported Casslock file format.");
   }
   const env = value as Envelope;
-  if (env.format !== "cpassd" || (env.version !== 1 && env.version !== 2)) {
+  if (env.format !== "cpassd" || env.version !== 1) {
     throw new Error("Unsupported Casslock file format.");
   }
   if (typeof env.id !== "string" || !ID_PATTERN.test(env.id)) {
@@ -231,18 +231,18 @@ export async function encryptVaultFile(
   }
   const id = file.id;
   const salt = random(SALT_BYTES);
-  const aad = enc.encode(`CPassD|2|${id}`);
+  const aad = enc.encode(`CPassD|1|${id}`);
   const fekRaw = random(32);
   const fek = await crypto.subtle.importKey("raw", fekRaw, "AES-GCM", false, ["encrypt", "decrypt"]);
   const plainBytes = enc.encode(JSON.stringify(file));
   const payload = await aesEncrypt(fek, plainBytes, aad);
   plainBytes.fill(0);
   const kek = await deriveKek(pin, passwordPadding, salt, DEFAULT_ARGON);
-  const wrapped = await aesEncrypt(kek, fekRaw, enc.encode(`CPassD-FEK|2|${id}`));
+  const wrapped = await aesEncrypt(kek, fekRaw, enc.encode(`CPassD-FEK|1|${id}`));
   fekRaw.fill(0);
   return {
     format: "cpassd",
-    version: 2,
+    version: 1,
     id,
     payload: b64(payload.ciphertext),
     payloadNonce: b64(payload.nonce),
@@ -262,13 +262,12 @@ export async function decryptVaultFile(
 ): Promise<VaultFile> {
   const envelope = validateEnvelope(envelopeInput);
   const id = envelope.id;
-  const ver = envelope.version;
   const kek = await deriveKek(pin, passwordPadding, unb64(envelope.salt), envelope.argon);
   const fekRaw = await aesDecrypt(
     kek,
     unb64(envelope.wrappedFEK),
     unb64(envelope.wrapNonce),
-    enc.encode(`CPassD-FEK|${ver}|${id}`)
+    enc.encode(`CPassD-FEK|1|${id}`)
   );
   const fek = await crypto.subtle.importKey("raw", fekRaw, "AES-GCM", false, ["decrypt"]);
   fekRaw.fill(0);
@@ -276,26 +275,10 @@ export async function decryptVaultFile(
     fek,
     unb64(envelope.payload),
     unb64(envelope.payloadNonce),
-    enc.encode(`CPassD|${ver}|${id}`)
+    enc.encode(`CPassD|1|${id}`)
   );
   try {
-    const parsed = JSON.parse(dec.decode(plain)) as unknown;
-    if (ver === 1) {
-      if (!isValidCredential(parsed) || parsed.id !== id) {
-        throw new Error("Credential data is invalid.");
-      }
-      if (parsed.createdAt !== envelope.createdAt || parsed.updatedAt !== envelope.updatedAt) {
-        throw new Error("Credential metadata mismatch.");
-      }
-      return {
-        id: parsed.id,
-        name: parsed.title,
-        credentials: [parsed],
-        createdAt: parsed.createdAt,
-        updatedAt: parsed.updatedAt
-      };
-    }
-    const file = parsed as VaultFile;
+    const file = JSON.parse(dec.decode(plain)) as VaultFile;
     if (
       !file ||
       file.id !== id ||

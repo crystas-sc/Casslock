@@ -148,44 +148,17 @@ export async function registerWebAuthnCredential(
   };
 }
 
-export async function verifyWebAuthnAssertion(
-  credSetting: WebAuthnCredentialSetting
+async function assertValidWebAuthnResponse(
+  assertion: PublicKeyCredential,
+  expectedCredId: Uint8Array,
+  challenge: Uint8Array,
+  rpId: string,
+  credSetting?: WebAuthnCredentialSetting
 ): Promise<{ signCount: number }> {
-  if (!isWebAuthnSupported()) {
-    throw new Error("WebAuthn is not supported in this browser.");
-  }
-  validateCredentialMetadata(credSetting);
-
-  const rpId = window.location.hostname || "localhost";
-  const challenge = random(32);
-  const expectedCredId = unb64(credSetting.credentialId);
-
-  const assertion = (await navigator.credentials.get({
-    publicKey: {
-      challenge,
-      rpId,
-      allowCredentials: [{ id: expectedCredId, type: "public-key" }],
-      userVerification: "required",
-      timeout: 60000,
-      extensions: { prf: { eval: { first: random(32) } } } as AuthenticationExtensionsClientInputs
-    }
-  })) as PublicKeyCredential | null;
-
-  if (!assertion) throw new Error("WebAuthn verification was cancelled.");
-
   // Verify returned rawId matches the registered credential ID (C-06)
   if (!bytesEqual(new Uint8Array(assertion.rawId), expectedCredId)) {
     throw new Error("WebAuthn credential ID mismatch.");
   }
-
-  const ext = assertion.getClientExtensionResults() as PrfExtensionResults;
-  const prfBuffer = ext?.prf?.results?.first;
-  if (!prfBuffer || prfBuffer.byteLength < 32) {
-    throw new Error(
-      "WebAuthn PRF output was not returned. Only PRF-capable devices are supported."
-    );
-  }
-  new Uint8Array(prfBuffer).fill(0);
 
   const resp = assertion.response as AuthenticatorAssertionResponse;
   const clientDataBytes = new Uint8Array(resp.clientDataJSON);
@@ -219,7 +192,6 @@ export async function verifyWebAuthnAssertion(
   if ((flags & 0x05) !== 0x05) {
     throw new Error("WebAuthn user verification flag missing.");
   }
-  // Verify authenticatorData does not contain unexpected trailing data for assertions
   const hasAttestedData = (flags & 0x40) !== 0;
   const hasExtensions = (flags & 0x80) !== 0;
   if (hasAttestedData) {
@@ -227,6 +199,12 @@ export async function verifyWebAuthnAssertion(
   }
   if (!hasExtensions && authData.length !== 37) {
     throw new Error("Unexpected trailing bytes in authenticatorData.");
+  }
+  if (hasExtensions) {
+    // If ED flag is set, extension data must be present and start with a CBOR map (major type 5)
+    if (authData.length <= 37 || (authData[37] & 0xe0) !== 0xa0) {
+      throw new Error("Invalid extension data in authenticatorData.");
+    }
   }
 
   const signCount = new DataView(authData.buffer, authData.byteOffset + 33, 4).getUint32(0, false);
@@ -238,60 +216,111 @@ export async function verifyWebAuthnAssertion(
     throw new Error("WebAuthn rpId hash mismatch.");
   }
 
-  const clientDataHash = new Uint8Array(await crypto.subtle.digest("SHA-256", clientDataBytes));
-  const signedData = new Uint8Array(authData.length + clientDataHash.length);
-  signedData.set(authData, 0);
-  signedData.set(clientDataHash, authData.length);
+  if (credSetting?.publicKeySpki && typeof credSetting.publicKeyAlg === "number") {
+    const clientDataHash = new Uint8Array(await crypto.subtle.digest("SHA-256", clientDataBytes));
+    const signedData = new Uint8Array(authData.length + clientDataHash.length);
+    signedData.set(authData, 0);
+    signedData.set(clientDataHash, authData.length);
 
-  const spki = unb64(credSetting.publicKeySpki!);
-  const sigBytes = new Uint8Array(resp.signature);
+    const spki = unb64(credSetting.publicKeySpki);
+    const sigBytes = new Uint8Array(resp.signature);
 
-  if (credSetting.publicKeyAlg === -7) {
-    const key = await crypto.subtle.importKey(
-      "spki",
-      spki,
-      { name: "ECDSA", namedCurve: "P-256" },
-      false,
-      ["verify"]
-    );
-    const rawSig = derToRawEcdsaSignature(sigBytes);
-    if (!rawSig) throw new Error("Invalid ECDSA signature format.");
-    const ok = await crypto.subtle.verify(
-      { name: "ECDSA", hash: "SHA-256" },
-      key,
-      rawSig,
-      signedData
-    );
-    if (!ok) throw new Error("WebAuthn signature verification failed.");
-  } else {
-    const key = await crypto.subtle.importKey(
-      "spki",
-      spki,
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-      false,
-      ["verify"]
-    );
-    const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sigBytes, signedData);
-    if (!ok) throw new Error("WebAuthn signature verification failed.");
+    if (credSetting.publicKeyAlg === -7) {
+      const key = await crypto.subtle.importKey(
+        "spki",
+        spki,
+        { name: "ECDSA", namedCurve: "P-256" },
+        false,
+        ["verify"]
+      );
+      const rawSig = derToRawEcdsaSignature(sigBytes);
+      if (!rawSig) throw new Error("Invalid ECDSA signature format.");
+      const ok = await crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" },
+        key,
+        rawSig,
+        signedData
+      );
+      if (!ok) throw new Error("WebAuthn signature verification failed.");
+    } else if (credSetting.publicKeyAlg === -257) {
+      const key = await crypto.subtle.importKey(
+        "spki",
+        spki,
+        { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+        false,
+        ["verify"]
+      );
+      const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sigBytes, signedData);
+      if (!ok) throw new Error("WebAuthn signature verification failed.");
+    } else {
+      throw new Error(`Unsupported WebAuthn signature algorithm (${credSetting.publicKeyAlg}).`);
+    }
   }
 
   return { signCount };
 }
 
+export async function verifyWebAuthnAssertion(
+  credSetting: WebAuthnCredentialSetting
+): Promise<{ signCount: number }> {
+  if (!isWebAuthnSupported()) {
+    throw new Error("WebAuthn is not supported in this browser.");
+  }
+  validateCredentialMetadata(credSetting);
+
+  const rpId = window.location.hostname || "localhost";
+  const challenge = random(32);
+  const expectedCredId = unb64(credSetting.credentialId);
+
+  const assertion = (await navigator.credentials.get({
+    publicKey: {
+      challenge,
+      rpId,
+      allowCredentials: [{ id: expectedCredId, type: "public-key" }],
+      userVerification: "required",
+      timeout: 60000,
+      extensions: { prf: { eval: { first: random(32) } } } as AuthenticationExtensionsClientInputs
+    }
+  })) as PublicKeyCredential | null;
+
+  if (!assertion) throw new Error("WebAuthn verification was cancelled.");
+
+  const result = await assertValidWebAuthnResponse(
+    assertion,
+    expectedCredId,
+    challenge,
+    rpId,
+    credSetting
+  );
+
+  const ext = assertion.getClientExtensionResults() as PrfExtensionResults;
+  const prfBuffer = ext?.prf?.results?.first;
+  if (!prfBuffer || prfBuffer.byteLength < 32) {
+    throw new Error(
+      "WebAuthn PRF output was not returned. Only PRF-capable devices are supported."
+    );
+  }
+  new Uint8Array(prfBuffer).fill(0);
+
+  return result;
+}
+
 async function deriveWebAuthnAesKey(
   credentialId: string,
-  prfSaltB64: string
-): Promise<CryptoKey> {
+  prfSaltB64: string,
+  credSetting?: WebAuthnCredentialSetting
+): Promise<{ key: CryptoKey; signCount: number }> {
   if (!isWebAuthnSupported()) {
     throw new Error("WebAuthn is not supported in this browser.");
   }
   const rpId = window.location.hostname || "localhost";
+  const challenge = random(32);
   const prfSalt = unb64(prfSaltB64);
   const expectedCredId = unb64(credentialId);
 
   const assertion = (await navigator.credentials.get({
     publicKey: {
-      challenge: random(32),
+      challenge,
       rpId,
       allowCredentials: [{ id: expectedCredId, type: "public-key" }],
       userVerification: "required",
@@ -304,9 +333,13 @@ async function deriveWebAuthnAesKey(
 
   if (!assertion) throw new Error("WebAuthn verification was cancelled.");
 
-  if (!bytesEqual(new Uint8Array(assertion.rawId), expectedCredId)) {
-    throw new Error("WebAuthn credential ID mismatch.");
-  }
+  const { signCount } = await assertValidWebAuthnResponse(
+    assertion,
+    expectedCredId,
+    challenge,
+    rpId,
+    credSetting
+  );
 
   const ext = assertion.getClientExtensionResults() as PrfExtensionResults;
   const prfBuffer = ext?.prf?.results?.first;
@@ -320,7 +353,7 @@ async function deriveWebAuthnAesKey(
   const prfBytes = new Uint8Array(prfBuffer);
   try {
     const baseKey = await crypto.subtle.importKey("raw", prfBytes, "HKDF", false, ["deriveKey"]);
-    return await crypto.subtle.deriveKey(
+    const key = await crypto.subtle.deriveKey(
       {
         name: "HKDF",
         hash: "SHA-256",
@@ -332,6 +365,7 @@ async function deriveWebAuthnAesKey(
       false,
       ["encrypt", "decrypt"]
     );
+    return { key, signCount };
   } finally {
     prfBytes.fill(0);
   }
@@ -340,8 +374,9 @@ async function deriveWebAuthnAesKey(
 export async function encryptSecretWithWebAuthn(
   kind: WebAuthnSecretKind,
   value: string,
-  credentialId: string
-): Promise<WebAuthnSecretSetting> {
+  credentialId: string,
+  credSetting?: WebAuthnCredentialSetting
+): Promise<{ secret: WebAuthnSecretSetting; signCount: number }> {
   if (kind === "pin" && !/^\d{4}$/.test(value)) {
     throw new Error("Default PIN must be exactly four digits.");
   }
@@ -351,7 +386,7 @@ export async function encryptSecretWithWebAuthn(
 
   const settingId = kind === "pin" ? "webauthn-default-pin" : "webauthn-default-padding";
   const prfSalt = b64(random(32));
-  const key = await deriveWebAuthnAesKey(credentialId, prfSalt);
+  const { key, signCount } = await deriveWebAuthnAesKey(credentialId, prfSalt, credSetting);
   const nonce = random(12);
   const aad = enc.encode(`CPassD-WebAuthn-Secret|1|${settingId}|${credentialId}`);
   const plaintext = enc.encode(value);
@@ -363,26 +398,34 @@ export async function encryptSecretWithWebAuthn(
   plaintext.fill(0);
 
   return {
-    id: settingId,
-    kind,
-    credentialId,
-    mode: "prf",
-    prfSalt,
-    ciphertext: b64(new Uint8Array(ciphertext)),
-    nonce: b64(nonce),
-    updatedAt: Date.now()
+    secret: {
+      id: settingId,
+      kind,
+      credentialId,
+      mode: "prf",
+      prfSalt,
+      ciphertext: b64(new Uint8Array(ciphertext)),
+      nonce: b64(nonce),
+      updatedAt: Date.now()
+    },
+    signCount
   };
 }
 
 export async function decryptSecretWithWebAuthn(
-  setting: WebAuthnSecretSetting
-): Promise<string> {
+  setting: WebAuthnSecretSetting,
+  credSetting?: WebAuthnCredentialSetting
+): Promise<{ value: string; signCount: number }> {
   if (setting.mode !== "prf") {
     throw new Error(
       "Legacy non-PRF WebAuthn entry is no longer supported. Clear and re-save it using a PRF-capable device."
     );
   }
-  const key = await deriveWebAuthnAesKey(setting.credentialId, setting.prfSalt);
+  const { key, signCount } = await deriveWebAuthnAesKey(
+    setting.credentialId,
+    setting.prfSalt,
+    credSetting
+  );
   const aad = enc.encode(`CPassD-WebAuthn-Secret|1|${setting.id}|${setting.credentialId}`);
   const plain = new Uint8Array(
     await crypto.subtle.decrypt(
@@ -397,7 +440,7 @@ export async function decryptSecretWithWebAuthn(
     )
   );
   try {
-    return dec.decode(plain);
+    return { value: dec.decode(plain), signCount };
   } finally {
     plain.fill(0);
   }

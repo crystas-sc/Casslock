@@ -25,7 +25,7 @@ export type ArgonParams = {
 
 export type Envelope = {
   format: "cpassd";
-  version: 1 | 2;
+  version: 1;
   id: string;
   payload: string;
   payloadNonce: string;

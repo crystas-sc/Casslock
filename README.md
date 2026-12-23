@@ -20,7 +20,7 @@ npm run preview
 
 ## Current implementation
 
-- **Multi-credential encrypted files**: A single portable `.json` envelope (`version: 2`, with `version: 1` backward compatibility for decrypt/import) holds multiple credentials.
+- **Multi-credential encrypted files**: A single portable `.json` envelope (`version: 1`) holds multiple credentials.
 - **File encryption**: Each file is encrypted with an independent random AES-256-GCM FEK wrapped by an Argon2id-derived KEK from a 4-digit PIN, password padding (minimum 20 characters), and a random salt.
 - **WebAuthn PRF-only defaults**: Default 4-digit PIN and default password padding are stored separately in IndexedDB encrypted via WebAuthn PRF (`HKDF-SHA-256` + `AES-256-GCM`), with no non-PRF fallback.
 - **WebAuthn-gated Settings**: Opening Settings requires a WebAuthn assertion verified against the stored `publicKeySpki`, `rpIdHash`, `challenge`, `origin`, UP/UV flags, and PRF output.
@@ -37,18 +37,18 @@ Exported `.json` files do **not** depend on WebAuthn or `prfSalt`. On any other 
 ```mermaid
 flowchart TD
     A["VaultFile (name + credentials[])"] --> B["Generate random 32-byte FEK + 12-byte nonce"]
-    B --> C["Encrypt VaultFile JSON with AES-256-GCM (FEK, AAD: CPassD|2|id)"]
+    B --> C["Encrypt VaultFile JSON with AES-256-GCM (FEK, AAD: CPassD|1|id)"]
     D["4-digit PIN + Password padding (min 20 chars)"] --> E["Argon2id KDF + random 16-byte salt"]
     E --> F["KEK (AES-256-GCM)"]
-    F --> G["Wrap FEK with AES-256-GCM (AAD: CPassD-FEK|2|id)"]
+    F --> G["Wrap FEK with AES-256-GCM (AAD: CPassD-FEK|1|id)"]
     C --> H["Envelope JSON (stored in IndexedDB & exportable)"]
     G --> H
 ```
 
 1. **Create / update a file**:
-   - Generates a random 32-byte File Encryption Key (`FEK`) and encrypts the full `VaultFile` JSON (`id`, `name`, `credentials[]`, timestamps) using AES-256-GCM with `AAD = "CPassD|2|<fileId>"`.
+   - Generates a random 32-byte File Encryption Key (`FEK`) and encrypts the full `VaultFile` JSON (`id`, `name`, `credentials[]`, timestamps) using AES-256-GCM with `AAD = "CPassD|1|<fileId>"`.
    - Derives a Key Encryption Key (`KEK`) via Argon2id (`memorySize: 65536`, `iterations: 3`, `parallelism: 1`) from the 4-digit PIN, password padding, and a random 16-byte `salt`.
-   - Wraps the `FEK` with the `KEK` using AES-256-GCM (`AAD = "CPassD-FEK|2|<fileId>"`) and stores the resulting `Envelope` in IndexedDB (`db.files`).
+   - Wraps the `FEK` with the `KEK` using AES-256-GCM (`AAD = "CPassD-FEK|1|<fileId>"`) and stores the resulting `Envelope` in IndexedDB (`db.files`).
 2. **Open / decrypt a file**:
    - Choose a saved local file or an external `.json` file on the **Vault** screen.
    - Supply the 4-digit PIN and password padding (manually or via the **WebAuthn PIN** / **WebAuthn Padding** buttons).

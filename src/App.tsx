@@ -374,14 +374,10 @@ export default function App() {
       if (chosenExternalFile && selectedLocalTarget === "external") {
         const decrypted = await decryptVaultFile(chosenExternalFile.envelope, p, pad);
         if (lockVersionRef.current !== startLockVersion) return;
-        const storedEnvelope =
-          chosenExternalFile.envelope.version === 1
-            ? await encryptVaultFile(decrypted, p, pad)
-            : chosenExternalFile.envelope;
         await db.files.put({
           id: decrypted.id,
           name: decrypted.name,
-          envelope: storedEnvelope
+          envelope: chosenExternalFile.envelope
         });
         if (lockVersionRef.current !== startLockVersion) return;
         fileSecrets.current.set(decrypted.id, { pin: p, padding: pad });
@@ -451,7 +447,12 @@ export default function App() {
     setWebAuthnBusyKind(kind);
     try {
       const settingId = kind === "pin" ? "webauthn-default-pin" : "webauthn-default-padding";
-      const setting = (await db.settings.get(settingId)) as WebAuthnSecretSetting | undefined;
+      const credIdKey =
+        kind === "pin" ? "webauthn-credential-pin" : "webauthn-credential-padding";
+      const [setting, credSetting] = (await Promise.all([
+        db.settings.get(settingId),
+        db.settings.get(credIdKey)
+      ])) as [WebAuthnSecretSetting | undefined, WebAuthnCredentialSetting | undefined];
       if (!setting) {
         throw new Error(
           kind === "pin"
@@ -459,7 +460,18 @@ export default function App() {
             : "No WebAuthn default password padding saved yet. Configure it in Settings."
         );
       }
-      const value = await decryptSecretWithWebAuthn(setting);
+      const { value, signCount } = await decryptSecretWithWebAuthn(setting, credSetting);
+      if (
+        credSetting &&
+        typeof credSetting.signCount === "number" &&
+        (signCount > 0 || credSetting.signCount > 0) &&
+        signCount <= credSetting.signCount
+      ) {
+        throw new Error("WebAuthn signature counter regression detected.");
+      }
+      if (credSetting && signCount !== credSetting.signCount) {
+        await db.settings.put({ ...credSetting, signCount });
+      }
       // Guard against locking or hiding tab during async WebAuthn prompt (C-07)
       if (lockVersionRef.current !== startLockVersion || document.visibilityState === "hidden") {
         return;
@@ -671,13 +683,29 @@ export default function App() {
           credentialId: reg.credentialId,
           publicKeySpki: reg.publicKeySpki,
           publicKeyAlg: reg.publicKeyAlg,
+          signCount: 0,
           prfSupported: true,
           createdAt: now()
         };
         await db.settings.put(credSetting);
       }
 
-      const encrypted = await encryptSecretWithWebAuthn(kind, value, credSetting.credentialId);
+      const { secret: encrypted, signCount } = await encryptSecretWithWebAuthn(
+        kind,
+        value,
+        credSetting.credentialId,
+        credSetting
+      );
+      if (
+        typeof credSetting.signCount === "number" &&
+        (signCount > 0 || credSetting.signCount > 0) &&
+        signCount <= credSetting.signCount
+      ) {
+        throw new Error("WebAuthn signature counter regression detected.");
+      }
+      if (signCount !== credSetting.signCount) {
+        await db.settings.put({ ...credSetting, signCount });
+      }
       await db.settings.put(encrypted);
 
       if (kind === "pin") {
