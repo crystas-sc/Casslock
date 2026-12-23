@@ -4,7 +4,8 @@ import {
   decryptVaultFile,
   encryptVaultFile,
   makePassword,
-  makePasswordPadding
+  makePasswordPadding,
+  validateEnvelope
 } from "./crypto";
 import {
   decryptSecretWithWebAuthn,
@@ -77,18 +78,26 @@ function IrregularSelect({
   value,
   options,
   onChange,
-  ariaLabel
+  ariaLabel,
+  searchable = false,
+  searchPlaceholder = "Search..."
 }: {
   value: string;
   options: SelectOption[];
   onChange: (value: string) => void;
   ariaLabel?: string;
+  searchable?: boolean;
+  searchPlaceholder?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setSearch("");
+      return;
+    }
     const onPointerDown = (e: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
         setOpen(false);
@@ -106,6 +115,11 @@ function IrregularSelect({
   }, [open]);
 
   const selected = options.find(opt => opt.value === value) ?? options[0];
+  const filteredOptions = useMemo(() => {
+    if (!searchable || !search.trim()) return options;
+    const q = search.trim().toLowerCase();
+    return options.filter(opt => opt.label.toLowerCase().includes(q));
+  }, [options, searchable, search]);
 
   return (
     <div className="irr-select-wrap" ref={wrapRef}>
@@ -128,27 +142,53 @@ function IrregularSelect({
 
       {open && (
         <div role="listbox" aria-label={ariaLabel} className="irr-select-menu">
-          {options.map(opt => {
-            const isSelected = opt.value === value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                role="option"
-                aria-selected={isSelected}
-                onClick={() => {
-                  onChange(opt.value);
-                  setOpen(false);
-                }}
-                className={`irr-select-option ${
-                  isSelected ? "irr-select-option-selected" : ""
-                }`}
-              >
-                <span className="truncate">{opt.label}</span>
-                {isSelected && <Check size={14} className="shrink-0" />}
-              </button>
-            );
-          })}
+          {searchable && (
+            <div className="p-2 pb-1.5 border-b divider-line">
+              <div className="relative flex items-center">
+                <Search
+                  size={15}
+                  className="txt-muted absolute left-3 pointer-events-none"
+                />
+                <input
+                  type="search"
+                  autoFocus
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  onClick={e => e.stopPropagation()}
+                  placeholder={searchPlaceholder}
+                  className="irr-input irr-input-search"
+                  style={{ minHeight: 36, fontSize: 13 }}
+                />
+              </div>
+            </div>
+          )}
+          {filteredOptions.length === 0 ? (
+            <div className="px-3 py-2.5 text-xs txt-muted text-center">
+              No matching files
+            </div>
+          ) : (
+            filteredOptions.map(opt => {
+              const isSelected = opt.value === value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    onChange(opt.value);
+                    setOpen(false);
+                  }}
+                  className={`irr-select-option ${
+                    isSelected ? "irr-select-option-selected" : ""
+                  }`}
+                >
+                  <span className="truncate">{opt.label}</span>
+                  {isSelected && <Check size={14} className="shrink-0" />}
+                </button>
+              );
+            })
+          )}
         </div>
       )}
     </div>
@@ -213,6 +253,16 @@ export default function App() {
   const webAuthnBusy = webAuthnBusyKind !== null;
 
   const [notice, setNotice] = useState("");
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    danger?: boolean;
+  } | null>(null);
+  const confirmResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
+  const [lockVersion, setLockVersion] = useState(0);
+  const lockVersionRef = useRef(0);
+  const clipboardTimerRef = useRef<number | undefined>(undefined);
   const activeSecret = useRef("");
   const fileSecrets = useRef<Map<string, { pin: string; padding: string }>>(new Map());
   const systemDialogActive = useRef(false);
@@ -269,24 +319,18 @@ export default function App() {
     void refreshMetadata();
   }, [refreshMetadata]);
 
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(""), 5000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
   const handleChooseFile = async (file?: File) => {
     if (!file) return;
     setOpenError("");
     try {
       if (file.size > 2_000_000) throw new Error("Selected file exceeds 2 MB.");
-      const envelope = JSON.parse(await file.text()) as Envelope;
-      if (
-        envelope.format !== "cpassd" ||
-        (envelope.version !== 1 && envelope.version !== 2) ||
-        typeof envelope.id !== "string" ||
-        typeof envelope.payload !== "string" ||
-        typeof envelope.payloadNonce !== "string" ||
-        typeof envelope.wrappedFEK !== "string" ||
-        typeof envelope.wrapNonce !== "string" ||
-        typeof envelope.salt !== "string"
-      ) {
-        throw new Error("Unsupported Casslock file format.");
-      }
+      const envelope = validateEnvelope(JSON.parse(await file.text()));
       setChosenExternalFile({ name: file.name, envelope });
       setSelectedLocalTarget("external");
     } catch (e) {
@@ -296,11 +340,13 @@ export default function App() {
 
   const openFileWithCredentials = async (p: string, pad: string) => {
     setOpenError("");
+    const startLockVersion = lockVersionRef.current;
     try {
       const opened: VaultFile[] = [];
 
       if (chosenExternalFile && selectedLocalTarget === "external") {
         const decrypted = await decryptVaultFile(chosenExternalFile.envelope, p, pad);
+        if (lockVersionRef.current !== startLockVersion) return;
         const storedEnvelope =
           chosenExternalFile.envelope.version === 1
             ? await encryptVaultFile(decrypted, p, pad)
@@ -310,6 +356,7 @@ export default function App() {
           name: decrypted.name,
           envelope: storedEnvelope
         });
+        if (lockVersionRef.current !== startLockVersion) return;
         fileSecrets.current.set(decrypted.id, { pin: p, padding: pad });
         opened.push(decrypted);
       } else {
@@ -329,6 +376,7 @@ export default function App() {
         for (const row of targetRows) {
           try {
             const item = await decryptVaultFile(row.envelope, p, pad);
+            if (lockVersionRef.current !== startLockVersion) return;
             fileSecrets.current.set(item.id, { pin: p, padding: pad });
             opened.push(item);
           } catch {
@@ -341,6 +389,7 @@ export default function App() {
         }
       }
 
+      if (lockVersionRef.current !== startLockVersion) return;
       setFiles(prev => {
         const map = new Map(prev.map(f => [f.id, f]));
         for (const item of opened) map.set(item.id, item);
@@ -353,7 +402,14 @@ export default function App() {
       await refreshMetadata();
       setNotice(`Opened "${opened[0].name}" (${opened[0].credentials.length} credentials).`);
     } catch (e) {
-      setOpenError(e instanceof Error ? e.message : "Unable to decrypt file.");
+      const msg =
+        e instanceof Error && e.name === "OperationError"
+          ? "Decryption failed. Incorrect PIN or password padding, or the file is corrupted."
+          : e instanceof Error && e.message.trim()
+            ? e.message
+            : "Decryption failed. Check your PIN and password padding.";
+      setOpenError(msg);
+      setNotice(msg);
     }
   };
 
@@ -362,6 +418,7 @@ export default function App() {
     target: "open" | "settings" | "new-file"
   ) => {
     setOpenError("");
+    const startLockVersion = lockVersionRef.current;
     systemDialogActive.current = true;
     setWebAuthnBusyKind(kind);
     try {
@@ -375,6 +432,10 @@ export default function App() {
         );
       }
       const value = await decryptSecretWithWebAuthn(setting);
+      // Guard against locking or hiding tab during async WebAuthn prompt (C-07)
+      if (lockVersionRef.current !== startLockVersion || document.visibilityState === "hidden") {
+        return;
+      }
       if (kind === "pin") setDefaultPin(value);
       else setDefaultPadding(value);
 
@@ -404,16 +465,26 @@ export default function App() {
         );
       }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "WebAuthn retrieval failed.";
+      const msg =
+        e instanceof Error && e.name === "OperationError"
+          ? "WebAuthn decryption failed. Try re-saving this default in Settings."
+          : e instanceof Error && e.message.trim()
+            ? e.message
+            : "WebAuthn retrieval failed.";
       if (target === "open") setOpenError(msg);
-      else setNotice(msg);
+      setNotice(msg);
     } finally {
       systemDialogActive.current = false;
       setWebAuthnBusyKind(null);
+      if (document.visibilityState === "hidden") {
+        lockOpenedFiles();
+      }
     }
   };
 
   const lockOpenedFiles = useCallback(() => {
+    lockVersionRef.current += 1;
+    setLockVersion(lockVersionRef.current);
     activeSecret.current = "";
     fileSecrets.current.clear();
     setFiles([]);
@@ -421,26 +492,51 @@ export default function App() {
     setSelectedCredId(null);
     setEditingCred(false);
     setQuery("");
+    // Clear all credential form fields & sensitive React state (C-02)
+    setTitle("");
+    setLoginId("");
+    setPassword("");
+    setTags("");
+    setDescription("");
+    setPin("");
+    setPaddingInput("");
+    setFormPin("");
+    setFormPadding("");
+    setDefaultPin("");
+    setDefaultPadding("");
+    setSettingsPinDraft("");
+    setSettingsPaddingDraft("");
+    setSettingsVerified(false);
   }, []);
 
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState === "hidden" && !systemDialogActive.current) {
         lockOpenedFiles();
-        setDefaultPin("");
-        setDefaultPadding("");
-        setPin("");
-        setPaddingInput("");
-        setFormPin("");
-        setFormPadding("");
-        setSettingsPinDraft("");
-        setSettingsPaddingDraft("");
-        setSettingsVerified(false);
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearTimeout(clipboardTimerRef.current);
+    };
   }, [lockOpenedFiles]);
+
+  const askConfirm = useCallback(
+    (opts: { title: string; message: string; confirmLabel: string; danger?: boolean }) =>
+      new Promise<boolean>(resolve => {
+        confirmResolverRef.current = resolve;
+        setConfirmDialog(opts);
+      }),
+    []
+  );
+
+  const settleConfirm = useCallback((confirmed: boolean) => {
+    setConfirmDialog(null);
+    const resolver = confirmResolverRef.current;
+    confirmResolverRef.current = null;
+    resolver?.(confirmed);
+  }, []);
 
   const openSettingsWithWebAuthn = async () => {
     if (view === "settings" && settingsVerified) return;
@@ -448,6 +544,7 @@ export default function App() {
       setNotice("WebAuthn is not supported in this browser.");
       return;
     }
+    const startLockVersion = lockVersionRef.current;
     systemDialogActive.current = true;
     setWebAuthnBusyKind("settings");
     try {
@@ -461,18 +558,44 @@ export default function App() {
         !credSetting.publicKeySpki ||
         typeof credSetting.publicKeyAlg !== "number"
       ) {
+        // Explicit enrollment confirmation rather than treating registration as auth (C-04)
+        const confirmed = await askConfirm({
+          title: "Enroll Settings authenticator",
+          message:
+            "No WebAuthn Settings authenticator is enrolled yet. Enroll this device now as the owner authenticator for Settings?",
+          confirmLabel: "Enroll device"
+        });
+        if (!confirmed) return;
+
         const reg = await registerWebAuthnCredential("settings");
         credSetting = {
           id: "webauthn-credential-settings",
           credentialId: reg.credentialId,
           publicKeySpki: reg.publicKeySpki,
           publicKeyAlg: reg.publicKeyAlg,
+          signCount: 0,
           prfSupported: true,
           createdAt: now()
         };
         await db.settings.put(credSetting);
-      } else {
-        await verifyWebAuthnAssertion(credSetting);
+        setNotice("Settings authenticator enrolled. Verify with WebAuthn to open Settings.");
+        return;
+      }
+
+      const { signCount } = await verifyWebAuthnAssertion(credSetting);
+      if (
+        typeof credSetting.signCount === "number" &&
+        (signCount > 0 || credSetting.signCount > 0) &&
+        signCount <= credSetting.signCount
+      ) {
+        throw new Error("WebAuthn signature counter regression detected.");
+      }
+      if (signCount !== credSetting.signCount) {
+        await db.settings.put({ ...credSetting, signCount });
+      }
+
+      if (lockVersionRef.current !== startLockVersion || document.visibilityState === "hidden") {
+        return;
       }
 
       lockOpenedFiles();
@@ -483,6 +606,9 @@ export default function App() {
     } finally {
       systemDialogActive.current = false;
       setWebAuthnBusyKind(null);
+      if (document.visibilityState === "hidden") {
+        lockOpenedFiles();
+      }
     }
   };
 
@@ -542,6 +668,9 @@ export default function App() {
     } finally {
       systemDialogActive.current = false;
       setWebAuthnBusyKind(null);
+      if (document.visibilityState === "hidden") {
+        lockOpenedFiles();
+      }
     }
   };
 
@@ -725,7 +854,13 @@ export default function App() {
   };
 
   const removeCredentialFromFile = async (fileId: string, credId: string) => {
-    if (!confirm("Permanently delete this credential from the file?")) return;
+    const confirmed = await askConfirm({
+      title: "Delete credential",
+      message: "Permanently delete this credential from the file? This action cannot be undone.",
+      confirmLabel: "Delete",
+      danger: true
+    });
+    if (!confirmed) return;
     const file = files.find(f => f.id === fileId);
     if (!file) return;
     const secret = fileSecrets.current.get(fileId);
@@ -802,7 +937,14 @@ export default function App() {
   };
 
   const removeFile = async (fileId: string) => {
-    if (!confirm("Permanently delete this encrypted file and all credentials inside it?")) return;
+    const confirmed = await askConfirm({
+      title: "Delete encrypted file",
+      message:
+        "Permanently delete this encrypted file and all credentials inside it? This action cannot be undone.",
+      confirmLabel: "Delete file",
+      danger: true
+    });
+    if (!confirmed) return;
     await Promise.all([db.files.delete(fileId), db.credentials.delete(fileId)]);
     fileSecrets.current.delete(fileId);
     setFiles(old => old.filter(f => f.id !== fileId));
@@ -833,7 +975,14 @@ export default function App() {
     try {
       await navigator.clipboard.writeText(value);
       activeSecret.current = value;
-      setNotice("Copied. Clipboard clearing is best-effort.");
+      window.clearTimeout(clipboardTimerRef.current);
+      clipboardTimerRef.current = window.setTimeout(() => {
+        activeSecret.current = "";
+        void navigator.clipboard.writeText("").catch(() => {
+          /* Clipboard permissions may have changed. */
+        });
+      }, 10_000);
+      setNotice("Copied. Best-effort clipboard clear scheduled in 10s.");
     } catch {
       setNotice("Clipboard access is unavailable. Use a secure browser context.");
     }
@@ -1013,6 +1162,8 @@ export default function App() {
                     {localFiles.length > 0 && (
                       <IrregularSelect
                         ariaLabel="Saved local files"
+                        searchable
+                        searchPlaceholder="Search files..."
                         value={selectedLocalTarget}
                         onChange={val => {
                           setSelectedLocalTarget(val);
@@ -1225,27 +1376,6 @@ export default function App() {
                 </section>
               )}
 
-              {/* Irregular Empty State Card */}
-              {files.length === 0 && (
-                <section className="irr-card-alt p-5 flex items-center justify-between gap-4">
-                  <div className="flex flex-col gap-1 min-w-0">
-                    <h3 className="text-[15px] font-semibold txt-surface m-0">
-                      No files opened yet
-                    </h3>
-                    <p className="text-xs txt-muted m-0 leading-relaxed">
-                      Decrypt with WebAuthn or start a new vault.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openNewFileScreen}
-                    aria-label="Create new file"
-                    className="btn-irr-crest"
-                  >
-                    <Plus size={22} />
-                  </button>
-                </section>
-              )}
             </>
           )}
 
@@ -1318,7 +1448,7 @@ export default function App() {
                   value={query}
                   onChange={e => setQuery(e.target.value)}
                   placeholder="Filter credentials in this file..."
-                  className="irr-input pl-10"
+                  className="irr-input irr-input-search"
                 />
               </label>
 
@@ -1388,18 +1518,23 @@ export default function App() {
                                   ))}
                                 </div>
                               )}
+                              {c.description && (
+                                <p className="text-xs txt-muted mt-1 mb-0 truncate">
+                                  {c.description}
+                                </p>
+                              )}
                             </div>
                           </div>
                           <ChevronRight size={18} className="txt-muted shrink-0" />
                         </button>
 
                         <ScratchRevealPassword
-                          password={c.password}
                           onReveal={async () => c.password}
                           onCovered={() => {
                             activeSecret.current = "";
                           }}
                           locked={false}
+                          lockVersion={lockVersion}
                           isDark={isDark}
                         />
                       </article>
@@ -1536,12 +1671,12 @@ export default function App() {
                       Password · Scratch to reveal
                     </span>
                     <ScratchRevealPassword
-                      password={selectedCred.password}
                       onReveal={async () => selectedCred.password}
                       onCovered={() => {
                         activeSecret.current = "";
                       }}
                       locked={false}
+                      lockVersion={lockVersion}
                       isDark={isDark}
                     />
                   </div>
@@ -2080,6 +2215,55 @@ export default function App() {
             </>
           )}
         </main>
+
+        {/* In-App Confirmation Modal */}
+        {confirmDialog && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            style={{ backgroundColor: "rgba(15, 23, 42, 0.55)", backdropFilter: "blur(4px)" }}
+            onClick={() => settleConfirm(false)}
+          >
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="casslock-confirm-title"
+              aria-describedby="casslock-confirm-desc"
+              className="irr-card w-full max-w-[380px] p-5 flex flex-col gap-3"
+              onClick={e => e.stopPropagation()}
+            >
+              <h2
+                id="casslock-confirm-title"
+                className="text-[16px] font-bold txt-surface m-0"
+              >
+                {confirmDialog.title}
+              </h2>
+              <p
+                id="casslock-confirm-desc"
+                className="text-[13px] txt-muted m-0 leading-relaxed"
+              >
+                {confirmDialog.message}
+              </p>
+              <div className="flex gap-2 mt-2">
+                <button
+                  type="button"
+                  onClick={() => settleConfirm(false)}
+                  className="btn-irr-secondary flex-1 min-h-[42px]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => settleConfirm(true)}
+                  className={`${
+                    confirmDialog.danger ? "btn-irr-danger" : "btn-irr-primary"
+                  } flex-1 min-h-[42px]`}
+                >
+                  {confirmDialog.confirmLabel}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Asymmetrical Floating Bottom Navigation Dock */}
         <div className="fixed bottom-3 left-1/2 -translate-x-1/2 w-full max-w-[448px] px-4 z-30 pointer-events-none">

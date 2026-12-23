@@ -4,14 +4,35 @@ import type { ArgonParams, Credential, Envelope, VaultFile } from "./types";
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const random = (n: number) => crypto.getRandomValues(new Uint8Array(n));
-const b64 = (v: Uint8Array) => btoa(String.fromCharCode(...v));
-const unb64 = (v: string) => Uint8Array.from(atob(v), c => c.charCodeAt(0));
+
+const b64 = (v: Uint8Array): string => {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < v.length; i += chunkSize) {
+    const chunk = v.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+};
+
+const unb64 = (v: string): Uint8Array => {
+  if (typeof v !== "string" || v.length === 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(v)) {
+    throw new Error("Invalid base64 value.");
+  }
+  return Uint8Array.from(atob(v), c => c.charCodeAt(0));
+};
 
 const DEFAULT_ARGON: ArgonParams = {
   memorySize: 65536,
   iterations: 3,
   parallelism: 1
 };
+
+const MAX_PAYLOAD_BYTES = 1_500_000;
+const SALT_BYTES = 16;
+const NONCE_BYTES = 12;
+const WRAPPED_FEK_BYTES = 48; // 32-byte FEK + 16-byte AES-GCM tag
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 const concat = (...parts: Uint8Array[]) => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -23,15 +44,17 @@ const concat = (...parts: Uint8Array[]) => {
   return out;
 };
 
-function validateArgonParams(params?: ArgonParams): ArgonParams {
-  if (!params) return DEFAULT_ARGON;
-  const { memorySize, iterations, parallelism } = params;
+export function validateArgonParams(params: unknown): ArgonParams {
+  if (!params || typeof params !== "object") {
+    throw new Error("Missing Argon2id parameters in file.");
+  }
+  const { memorySize, iterations, parallelism } = params as ArgonParams;
   if (
     !Number.isInteger(memorySize) ||
-    memorySize < 16384 ||
+    memorySize < 19456 ||
     memorySize > 262144 ||
     !Number.isInteger(iterations) ||
-    iterations < 1 ||
+    iterations < 2 ||
     iterations > 10 ||
     !Number.isInteger(parallelism) ||
     parallelism < 1 ||
@@ -40,6 +63,69 @@ function validateArgonParams(params?: ArgonParams): ArgonParams {
     throw new Error("Invalid or unsupported Argon2id parameters in file.");
   }
   return { memorySize, iterations, parallelism };
+}
+
+function isValidTimestamp(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 8.64e15;
+}
+
+export function validateEnvelope(value: unknown): Envelope {
+  if (!value || typeof value !== "object") {
+    throw new Error("Unsupported Casslock file format.");
+  }
+  const env = value as Envelope;
+  if (env.format !== "cpassd" || (env.version !== 1 && env.version !== 2)) {
+    throw new Error("Unsupported Casslock file format.");
+  }
+  if (typeof env.id !== "string" || !ID_PATTERN.test(env.id)) {
+    throw new Error("Invalid file identifier.");
+  }
+  if (
+    typeof env.payload !== "string" ||
+    typeof env.payloadNonce !== "string" ||
+    typeof env.wrappedFEK !== "string" ||
+    typeof env.wrapNonce !== "string" ||
+    typeof env.salt !== "string"
+  ) {
+    throw new Error("Encrypted envelope is missing required fields.");
+  }
+
+  const salt = unb64(env.salt);
+  const payloadNonce = unb64(env.payloadNonce);
+  const wrapNonce = unb64(env.wrapNonce);
+  const wrappedFEK = unb64(env.wrappedFEK);
+  const payload = unb64(env.payload);
+
+  if (salt.length !== SALT_BYTES) throw new Error("Invalid salt length in file.");
+  if (payloadNonce.length !== NONCE_BYTES) throw new Error("Invalid payload nonce length.");
+  if (wrapNonce.length !== NONCE_BYTES) throw new Error("Invalid wrap nonce length.");
+  if (wrappedFEK.length !== WRAPPED_FEK_BYTES) throw new Error("Invalid wrapped key length.");
+  if (payload.length < 16 || payload.length > MAX_PAYLOAD_BYTES) {
+    throw new Error("Encrypted payload size is out of bounds.");
+  }
+
+  const argon = validateArgonParams(env.argon);
+
+  if (!isValidTimestamp(env.createdAt) || !isValidTimestamp(env.updatedAt)) {
+    throw new Error("Invalid timestamps in encrypted file.");
+  }
+  if (env.updatedAt < env.createdAt) {
+    throw new Error("Encrypted file updatedAt precedes createdAt.");
+  }
+
+  return {
+    format: env.format,
+    version: env.version,
+    id: env.id,
+    payload: env.payload,
+    payloadNonce: env.payloadNonce,
+    wrappedFEK: env.wrappedFEK,
+    wrapNonce: env.wrapNonce,
+    salt: env.salt,
+    argon,
+    createdAt: env.createdAt,
+    updatedAt: env.updatedAt
+  };
 }
 
 async function deriveKek(
@@ -75,7 +161,7 @@ async function deriveKek(
 }
 
 async function aesEncrypt(key: CryptoKey, data: Uint8Array, aad: Uint8Array) {
-  const nonce = random(12);
+  const nonce = random(NONCE_BYTES);
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv: nonce, additionalData: aad, tagLength: 128 },
     key,
@@ -99,11 +185,21 @@ function isValidCredential(value: unknown): value is Credential {
   const c = value as Credential;
   return (
     typeof c.id === "string" &&
+    ID_PATTERN.test(c.id) &&
     typeof c.title === "string" &&
+    c.title.length <= 200 &&
     typeof c.loginId === "string" &&
+    c.loginId.length <= 500 &&
     typeof c.password === "string" &&
+    c.password.length <= 2000 &&
     Array.isArray(c.tags) &&
-    typeof c.description === "string"
+    c.tags.length <= 50 &&
+    c.tags.every(t => typeof t === "string" && t.length <= 64) &&
+    typeof c.description === "string" &&
+    c.description.length <= 5000 &&
+    isValidTimestamp(c.createdAt) &&
+    isValidTimestamp(c.updatedAt) &&
+    c.updatedAt >= c.createdAt
   );
 }
 
@@ -119,6 +215,7 @@ function randomFromAlphabet(alphabet: string, length: number): string {
         out += alphabet[b % len];
       }
     }
+    bytes.fill(0);
   }
   return out;
 }
@@ -128,8 +225,11 @@ export async function encryptVaultFile(
   pin: string,
   passwordPadding: string
 ): Promise<Envelope> {
+  if (!ID_PATTERN.test(file.id)) {
+    throw new Error("Invalid file identifier.");
+  }
   const id = file.id;
-  const salt = random(16);
+  const salt = random(SALT_BYTES);
   const aad = enc.encode(`CPassD|2|${id}`);
   const fekRaw = random(32);
   const fek = await crypto.subtle.importKey("raw", fekRaw, "AES-GCM", false, ["encrypt", "decrypt"]);
@@ -155,13 +255,11 @@ export async function encryptVaultFile(
 }
 
 export async function decryptVaultFile(
-  envelope: Envelope,
+  envelopeInput: Envelope,
   pin: string,
   passwordPadding: string
 ): Promise<VaultFile> {
-  if (envelope.format !== "cpassd" || (envelope.version !== 1 && envelope.version !== 2)) {
-    throw new Error("Unsupported encrypted package.");
-  }
+  const envelope = validateEnvelope(envelopeInput);
   const id = envelope.id;
   const ver = envelope.version;
   const kek = await deriveKek(pin, passwordPadding, unb64(envelope.salt), envelope.argon);
@@ -185,6 +283,9 @@ export async function decryptVaultFile(
       if (!isValidCredential(parsed) || parsed.id !== id) {
         throw new Error("Credential data is invalid.");
       }
+      if (parsed.createdAt !== envelope.createdAt || parsed.updatedAt !== envelope.updatedAt) {
+        throw new Error("Credential metadata mismatch.");
+      }
       return {
         id: parsed.id,
         name: parsed.title,
@@ -198,6 +299,12 @@ export async function decryptVaultFile(
       !file ||
       file.id !== id ||
       typeof file.name !== "string" ||
+      file.name.length > 200 ||
+      !isValidTimestamp(file.createdAt) ||
+      !isValidTimestamp(file.updatedAt) ||
+      file.updatedAt < file.createdAt ||
+      file.createdAt !== envelope.createdAt ||
+      file.updatedAt !== envelope.updatedAt ||
       !Array.isArray(file.credentials) ||
       !file.credentials.every(isValidCredential)
     ) {

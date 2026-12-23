@@ -733,6 +733,10 @@ button {
   letter-spacing: 0.4px;
 }
 
+.irr-input-search {
+  padding-left: 2.5rem;
+}
+
 /* WebAuthn switcher */
 .webauthn-pill-active {
   display: inline-flex;
@@ -776,6 +780,11 @@ button {
 }
 
 /* Scratch foil stage */
+.scratch-wrap {
+  position: relative;
+  width: 100%;
+}
+
 .scratch-stage-irr {
   position: relative;
   width: 100%;
@@ -787,7 +796,13 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 12px;
+  padding: 0;
+}
+
+.secret-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .scratch-canvas {
@@ -797,6 +812,27 @@ button {
   height: 100%;
   touch-action: none;
   cursor: crosshair;
+}
+
+.scratch-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.scratch-hint,
+.revealed-note {
+  font-size: 11px;
+  color: var(--on-surface-variant);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.revealed-note {
+  color: var(--secondary);
 }
 
 /* Floating Bottom Navigation Dock */

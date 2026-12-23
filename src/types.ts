@@ -50,6 +50,7 @@ export type WebAuthnCredentialSetting = {
   credentialId: string;
   publicKeySpki?: string;
   publicKeyAlg?: number;
+  signCount?: number;
   prfSupported: true;
   createdAt: number;
 };

@@ -1,145 +1,171 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ShieldCheck, Sparkles } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 
 type Props = {
-  password: string;
   onReveal: () => Promise<string>;
   onCovered: () => void;
   locked: boolean;
+  lockVersion: number;
   isDark?: boolean;
 };
 
+/**
+ * Renders the secret directly onto a <canvas> layered beneath a scratchable
+ * foil <canvas>. The plaintext password is NEVER inserted into the DOM, and
+ * every async reveal checks a lock/unmount generation counter to prevent
+ * stale reveals after locking (addresses C-01 and C-07).
+ */
 export default function ScratchRevealPassword({
   onReveal,
   onCovered,
   locked,
-  isDark = true
+  lockVersion,
+  isDark = false
 }: Props) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const secretCanvasRef = useRef<HTMLCanvasElement>(null);
+  const foilCanvasRef = useRef<HTMLCanvasElement>(null);
   const [active, setActive] = useState(false);
   const [scratching, setScratching] = useState(false);
-  const [secret, setSecret] = useState("");
   const timer = useRef<number | undefined>(undefined);
   const activeRef = useRef(false);
+  const mountedRef = useRef(true);
+  const revealGenRef = useRef(0);
+  const lockVersionRef = useRef(lockVersion);
+  lockVersionRef.current = lockVersion;
 
-  const paint = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.globalCompositeOperation = "source-over";
-
-    // Brushed foil base matching active theme
-    ctx.fillStyle = isDark ? "#292A29" : "#E9E8E5";
-    ctx.fillRect(0, 0, w, h);
-
-    // Diagonal brushed-foil stripes
-    ctx.save();
-    ctx.strokeStyle = isDark ? "rgba(149, 212, 172, 0.14)" : "rgba(0, 56, 32, 0.10)";
-    ctx.lineWidth = 6;
-    for (let x = -h; x < w + h; x += 18) {
-      ctx.beginPath();
-      ctx.moveTo(x, h);
-      ctx.lineTo(x + h, 0);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Accent sparkle & uppercase label
-    ctx.fillStyle = isDark ? "#FFB77D" : "#904D00";
-    ctx.font = '600 11px "Instrument Sans", system-ui, sans-serif';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("✦  SCRATCH TO REVEAL", w / 2, h / 2);
+  const clearSecretCanvas = useCallback(() => {
+    const canvas = secretCanvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = isDark ? "#1a2234" : "#f4f7fc";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
   }, [isDark]);
 
+  const drawSecretOnCanvas = useCallback(
+    (value: string) => {
+      const canvas = secretCanvasRef.current;
+      const ctx = canvas?.getContext("2d");
+      if (!canvas || !ctx) return;
+      clearSecretCanvas();
+      ctx.fillStyle = isDark ? "#f1f5f9" : "#18263c";
+      ctx.font = "700 16px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const maxWidth = canvas.width - 20;
+      ctx.fillText(value, canvas.width / 2, canvas.height / 2, maxWidth);
+    },
+    [clearSecretCanvas, isDark]
+  );
+
+  const paintFoil = useCallback(() => {
+    const canvas = foilCanvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#aeb8c7";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#34445a";
+    ctx.font = "600 12px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("SCRATCH TO REVEAL", canvas.width / 2, canvas.height / 2);
+  }, []);
+
   const cover = useCallback(() => {
+    revealGenRef.current++;
     window.clearTimeout(timer.current);
-    setSecret("");
     setActive(false);
     setScratching(false);
     activeRef.current = false;
+    clearSecretCanvas();
+    paintFoil();
     onCovered();
-    paint();
-  }, [onCovered, paint]);
+  }, [clearSecretCanvas, onCovered, paintFoil]);
 
   useEffect(() => {
-    paint();
-    return () => window.clearTimeout(timer.current);
-  }, [paint]);
+    mountedRef.current = true;
+    clearSecretCanvas();
+    paintFoil();
+    return () => {
+      mountedRef.current = false;
+      revealGenRef.current++;
+      window.clearTimeout(timer.current);
+      clearSecretCanvas();
+    };
+  }, [clearSecretCanvas, paintFoil]);
 
   useEffect(() => {
-    if (!activeRef.current) {
-      paint();
+    if (locked) {
+      cover();
     }
-  }, [isDark, paint]);
-
-  useEffect(() => {
-    if (locked) cover();
-  }, [locked, cover]);
+  }, [locked, lockVersion, cover]);
 
   const scratch = async (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (locked) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
+    if (locked || !mountedRef.current) return;
+    const foilCanvas = foilCanvasRef.current;
+    const foilCtx = foilCanvas?.getContext("2d");
+    if (!foilCanvas || !foilCtx) return;
+
+    const rect = foilCanvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) * foilCanvas.width) / rect.width;
+    const y = ((e.clientY - rect.top) * foilCanvas.height) / rect.height;
 
     if (!activeRef.current) {
       activeRef.current = true;
-      setActive(true);
+      const myGen = ++revealGenRef.current;
+      const startLockVersion = lockVersionRef.current;
       try {
         const value = await onReveal();
-        if (!value) {
-          activeRef.current = false;
-          setActive(false);
+        // Guard against lock/cover/unmount racing with async reveal (C-07)
+        if (
+          !mountedRef.current ||
+          revealGenRef.current !== myGen ||
+          lockVersionRef.current !== startLockVersion ||
+          !value
+        ) {
+          if (revealGenRef.current === myGen) {
+            activeRef.current = false;
+          }
           return;
         }
-        setSecret(value);
+        drawSecretOnCanvas(value);
+        setActive(true);
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(cover, 10000);
       } catch {
-        activeRef.current = false;
-        setActive(false);
+        if (revealGenRef.current === myGen) {
+          activeRef.current = false;
+        }
         return;
       }
     }
 
-    const rect = canvas.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) * canvas.width) / rect.width;
-    const y = ((e.clientY - rect.top) * canvas.height) / rect.height;
-
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.beginPath();
-    ctx.arc(x, y, 14, 0, Math.PI * 2);
-    ctx.fill();
+    foilCtx.globalCompositeOperation = "destination-out";
+    foilCtx.beginPath();
+    foilCtx.arc(x, y, 13, 0, Math.PI * 2);
+    foilCtx.fill();
   };
 
   return (
     <div
-      className="relative w-full"
+      className="scratch-wrap"
       onClick={e => e.stopPropagation()}
       onPointerDown={e => e.stopPropagation()}
     >
       <div className="scratch-stage-irr">
-        <div className="txt-mono txt-surface text-sm font-medium tracking-wider whitespace-nowrap overflow-hidden text-ellipsis select-none flex items-center gap-1.5">
-          {active ? (
-            secret
-          ) : (
-            <span className="inline-flex items-center gap-1.5 text-xs uppercase font-semibold txt-surface">
-              <Sparkles size={13} className="txt-secondary shrink-0" />
-              Scratch to reveal
-            </span>
-          )}
-        </div>
         <canvas
-          ref={canvasRef}
+          ref={secretCanvasRef}
+          width={360}
+          height={44}
+          className="secret-canvas"
+          aria-hidden="true"
+        />
+        <canvas
+          ref={foilCanvasRef}
           width={360}
           height={44}
           className="scratch-canvas"
-          aria-label="Scratch foil to reveal password"
           onPointerDown={e => {
             e.stopPropagation();
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -155,25 +181,18 @@ export default function ScratchRevealPassword({
           onPointerCancel={() => setScratching(false)}
         />
       </div>
-
-      <div className="flex items-center justify-between gap-2 mt-1.5">
+      <div className="scratch-meta">
         {active ? (
           <>
-            <span className="inline-flex items-center gap-1 text-xs txt-primary">
+            <span className="revealed-note">
               <ShieldCheck size={13} /> Auto-covers in 10s
             </span>
-            <button
-              type="button"
-              className="text-xs font-semibold txt-secondary hover:underline bg-transparent border-0 p-0"
-              onClick={cover}
-            >
+            <button type="button" className="text-button" onClick={cover}>
               Cover now
             </button>
           </>
         ) : (
-          <span className="text-xs txt-muted">
-            Scratch over an area to reveal only that part
-          </span>
+          <span className="scratch-hint">Scratch over an area to reveal only that part</span>
         )}
       </div>
     </div>
