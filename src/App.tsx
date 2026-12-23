@@ -338,6 +338,33 @@ export default function App() {
     }
   };
 
+  const stripFilePasswords = (file: VaultFile): VaultFile => ({
+    ...file,
+    credentials: file.credentials.map(c => ({ ...c, password: "" }))
+  });
+
+  const readFullFileFromDb = useCallback(async (fileId: string): Promise<VaultFile> => {
+    const secret = fileSecrets.current.get(fileId);
+    if (!secret?.pin || !secret?.padding) {
+      throw new Error("Missing encryption credentials for this file.");
+    }
+    const row = (await db.files.get(fileId)) ?? (await db.credentials.get(fileId));
+    if (!row) {
+      throw new Error("Encrypted file not found in local storage.");
+    }
+    return decryptVaultFile(row.envelope, secret.pin, secret.padding);
+  }, []);
+
+  const decryptCredentialPassword = useCallback(
+    async (fileId: string, credId: string): Promise<string> => {
+      const startLockVersion = lockVersionRef.current;
+      const full = await readFullFileFromDb(fileId);
+      if (lockVersionRef.current !== startLockVersion) return "";
+      return full.credentials.find(c => c.id === credId)?.password ?? "";
+    },
+    [readFullFileFromDb]
+  );
+
   const openFileWithCredentials = async (p: string, pad: string) => {
     setOpenError("");
     const startLockVersion = lockVersionRef.current;
@@ -390,9 +417,10 @@ export default function App() {
       }
 
       if (lockVersionRef.current !== startLockVersion) return;
+      // Store only non-password metadata in React state; decrypt passwords on demand (H-02)
       setFiles(prev => {
         const map = new Map(prev.map(f => [f.id, f]));
-        for (const item of opened) map.set(item.id, item);
+        for (const item of opened) map.set(item.id, stripFilePasswords(item));
         return Array.from(map.values());
       });
       setSelectedFileId(opened[0].id);
@@ -787,7 +815,7 @@ export default function App() {
       const envelope = await encryptVaultFile(newFile, formPin, formPadding);
       await db.files.put({ id: newFile.id, name: newFile.name, envelope });
       fileSecrets.current.set(newFile.id, { pin: formPin, padding: formPadding });
-      setFiles(old => [...old, newFile]);
+      setFiles(old => [...old, stripFilePasswords(newFile)]);
       setSelectedFileId(newFile.id);
       setSelectedCredId(null);
       navigateTo("vault");
@@ -833,16 +861,16 @@ export default function App() {
       updatedAt: timestamp
     };
 
-    const updatedFile: VaultFile = {
-      ...file,
-      credentials: [...file.credentials, cred],
-      updatedAt: timestamp
-    };
-
     try {
+      const fullFile = await readFullFileFromDb(file.id);
+      const updatedFile: VaultFile = {
+        ...fullFile,
+        credentials: [...fullFile.credentials, cred],
+        updatedAt: timestamp
+      };
       const envelope = await encryptVaultFile(updatedFile, secret.pin, secret.padding);
       await db.files.put({ id: updatedFile.id, name: updatedFile.name, envelope });
-      setFiles(old => old.map(f => (f.id === updatedFile.id ? updatedFile : f)));
+      setFiles(old => old.map(f => (f.id === updatedFile.id ? stripFilePasswords(updatedFile) : f)));
       setSelectedFileId(updatedFile.id);
       setSelectedCredId(null);
       navigateTo("vault");
@@ -868,15 +896,16 @@ export default function App() {
       setNotice("Missing encryption credentials for this file.");
       return;
     }
-    const updatedFile: VaultFile = {
-      ...file,
-      credentials: file.credentials.filter(c => c.id !== credId),
-      updatedAt: now()
-    };
     try {
+      const fullFile = await readFullFileFromDb(fileId);
+      const updatedFile: VaultFile = {
+        ...fullFile,
+        credentials: fullFile.credentials.filter(c => c.id !== credId),
+        updatedAt: now()
+      };
       const envelope = await encryptVaultFile(updatedFile, secret.pin, secret.padding);
       await db.files.put({ id: updatedFile.id, name: updatedFile.name, envelope });
-      setFiles(old => old.map(f => (f.id === fileId ? updatedFile : f)));
+      setFiles(old => old.map(f => (f.id === fileId ? stripFilePasswords(updatedFile) : f)));
       setSelectedCredId(null);
       setNotice("Credential removed from file.");
     } catch (e) {
@@ -884,13 +913,21 @@ export default function App() {
     }
   };
 
-  const startEditCredential = (cred: Credential) => {
-    setTitle(cred.title);
-    setLoginId(cred.loginId);
-    setPassword(cred.password);
-    setTags(cred.tags.join(", "));
-    setDescription(cred.description);
-    setEditingCred(true);
+  const startEditCredential = async (cred: Credential) => {
+    if (!selectedFile) return;
+    const startLockVersion = lockVersionRef.current;
+    try {
+      const pw = await decryptCredentialPassword(selectedFile.id, cred.id);
+      if (lockVersionRef.current !== startLockVersion) return;
+      setTitle(cred.title);
+      setLoginId(cred.loginId);
+      setPassword(pw);
+      setTags(cred.tags.join(", "));
+      setDescription(cred.description);
+      setEditingCred(true);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Unable to decrypt credential for editing.");
+    }
   };
 
   const saveEditedCredential = async () => {
@@ -917,17 +954,18 @@ export default function App() {
       description,
       updatedAt: timestamp
     };
-    const updatedFile: VaultFile = {
-      ...selectedFile,
-      credentials: selectedFile.credentials.map(c =>
-        c.id === selectedCred.id ? updatedCred : c
-      ),
-      updatedAt: timestamp
-    };
     try {
+      const fullFile = await readFullFileFromDb(selectedFile.id);
+      const updatedFile: VaultFile = {
+        ...fullFile,
+        credentials: fullFile.credentials.map(c =>
+          c.id === selectedCred.id ? updatedCred : c
+        ),
+        updatedAt: timestamp
+      };
       const envelope = await encryptVaultFile(updatedFile, secret.pin, secret.padding);
       await db.files.put({ id: updatedFile.id, name: updatedFile.name, envelope });
-      setFiles(old => old.map(f => (f.id === updatedFile.id ? updatedFile : f)));
+      setFiles(old => old.map(f => (f.id === updatedFile.id ? stripFilePasswords(updatedFile) : f)));
       setEditingCred(false);
       resetCredentialFields();
       setNotice("Credential updated and file re-encrypted.");
@@ -1529,7 +1567,7 @@ export default function App() {
                         </button>
 
                         <ScratchRevealPassword
-                          onReveal={async () => c.password}
+                          onReveal={() => decryptCredentialPassword(selectedFile.id, c.id)}
                           onCovered={() => {
                             activeSecret.current = "";
                           }}
@@ -1671,7 +1709,7 @@ export default function App() {
                       Password · Scratch to reveal
                     </span>
                     <ScratchRevealPassword
-                      onReveal={async () => selectedCred.password}
+                      onReveal={() => decryptCredentialPassword(selectedFile.id, selectedCred.id)}
                       onCovered={() => {
                         activeSecret.current = "";
                       }}
@@ -1711,14 +1749,22 @@ export default function App() {
                     <button
                       type="button"
                       className="btn-irr-secondary flex-1 px-2 text-xs"
-                      onClick={() => startEditCredential(selectedCred)}
+                      onClick={() => void startEditCredential(selectedCred)}
                     >
                       <Pencil size={15} className="txt-primary" /> Edit
                     </button>
                     <button
                       type="button"
                       className="btn-irr-secondary flex-1 px-2 text-xs"
-                      onClick={() => void copy(selectedCred.password)}
+                      onClick={() => {
+                        void decryptCredentialPassword(selectedFile.id, selectedCred.id)
+                          .then(pw => copy(pw))
+                          .catch(e =>
+                            setNotice(
+                              e instanceof Error ? e.message : "Unable to decrypt password."
+                            )
+                          );
+                      }}
                     >
                       <Copy size={15} className="txt-primary" /> Copy
                     </button>

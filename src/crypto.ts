@@ -52,13 +52,14 @@ export function validateArgonParams(params: unknown): ArgonParams {
   if (
     !Number.isInteger(memorySize) ||
     memorySize < 19456 ||
-    memorySize > 262144 ||
+    memorySize > 65536 ||
     !Number.isInteger(iterations) ||
     iterations < 2 ||
-    iterations > 10 ||
+    iterations > 4 ||
     !Number.isInteger(parallelism) ||
     parallelism < 1 ||
-    parallelism > 4
+    parallelism > 2 ||
+    memorySize * iterations > 262144
   ) {
     throw new Error("Invalid or unsupported Argon2id parameters in file.");
   }
