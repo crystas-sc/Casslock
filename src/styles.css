@@ -745,7 +745,8 @@ button {
   gap: 6px;
   min-height: 40px;
   padding: 8px 8px;
-  border-radius: 12px;
+  border-radius: 0;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
   background-color: var(--secondary-container);
   color: var(--on-secondary-container);
   border: 1px solid var(--secondary);
@@ -765,10 +766,11 @@ button {
   gap: 6px;
   min-height: 40px;
   padding: 8px 8px;
-  border-radius: 12px;
-  background-color: transparent;
+  border-radius: 0;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  background-color: var(--surface-container-lowest);
   color: var(--on-surface-variant);
-  border: 1px solid transparent;
+  border: 1px solid var(--outline-variant);
   font-size: 12px;
   font-weight: 600;
   transition: color 100ms ease-out, background-color 100ms ease-out;
