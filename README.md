@@ -36,13 +36,15 @@ Exported `.json` files do **not** depend on WebAuthn or `prfSalt`. On any other 
 
 ```mermaid
 flowchart TD
-    A["VaultFile (name + credentials[])"] --> B["Generate random 32-byte FEK + 12-byte nonce"]
-    B --> C["Encrypt VaultFile JSON with AES-256-GCM (FEK, AAD: CPassD|1|id)"]
-    D["4-digit PIN + Password padding (min 20 chars)"] --> E["Argon2id KDF + random 16-byte salt"]
-    E --> F["KEK (AES-256-GCM)"]
-    F --> G["Wrap FEK with AES-256-GCM (AAD: CPassD-FEK|1|id)"]
-    C --> H["Envelope JSON (stored in IndexedDB & exportable)"]
-    G --> H
+    A["VaultFile JSON (id, name, credentials[])"] -- "plaintext" --> C
+    B["Random 32B FEK"] -- "encryption key" --> C["AES-256-GCM Encrypt (AAD: CPassD|1|id)"]
+    B -- "plaintext key to wrap" --> G
+    D["4-digit PIN + Password padding (min 20 chars)"] -- "password input" --> E["Argon2id KDF + random 16B salt"]
+    E -- "derives 32B key" --> F["KEK (AES-256-GCM)"]
+    E -. "salt, argon" .-> H
+    F -- "wrapping key" --> G["AES-256-GCM Wrap (AAD: CPassD-FEK|1|id)"]
+    C -- "payload, payloadNonce" --> H["Envelope JSON: format, version, id, createdAt, updatedAt"]
+    G -- "wrappedFEK, wrapNonce" --> H
 ```
 
 1. **Create / update a file**:

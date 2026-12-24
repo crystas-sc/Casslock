@@ -1,12 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { X } from "lucide-react";
 import { db } from "./db";
-import {
-  decryptVaultFile,
-  encryptVaultFile,
-  makePassword,
-  makePasswordPadding,
-  validateEnvelope
-} from "./crypto";
+import { decryptVaultFile, encryptVaultFile, validateEnvelope } from "./crypto";
 import {
   decryptSecretWithWebAuthn,
   encryptSecretWithWebAuthn,
@@ -23,187 +18,22 @@ import type {
   WebAuthnSecretKind,
   WebAuthnSecretSetting
 } from "./types";
-import ScratchRevealPassword from "./ScratchRevealPassword";
-import {
-  ArrowLeft,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  CircleHelp,
-  Copy,
-  Download,
-  FileKey2,
-  FilePlus2,
-  Fingerprint,
-  FolderKey,
-  Info,
-  KeyRound,
-  LockKeyhole,
-  LockOpen,
-  Moon,
-  Pencil,
-  Plus,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  Sun,
-  Trash2,
-  Upload,
-  X
-} from "lucide-react";
-
-type View = "vault" | "new-file" | "add-cred" | "settings";
-const now = () => Date.now();
-
-function BrandCrest({ size = "md" }: { size?: "sm" | "md" }) {
-  const dim = size === "sm" ? "w-9 h-9" : "w-10 h-10";
-  return (
-    <div className={`${dim} crest-frame`}>
-      <img
-        src="/logo.jpg"
-        alt="Casslock"
-        className="w-full h-full object-cover chamfer-crest block"
-        style={{ backgroundColor: "#0d120f" }}
-      />
-    </div>
-  );
-}
-
-type SelectOption = {
-  value: string;
-  label: string;
-};
-
-function IrregularSelect({
-  value,
-  options,
-  onChange,
-  ariaLabel,
-  searchable = false,
-  searchPlaceholder = "Search..."
-}: {
-  value: string;
-  options: SelectOption[];
-  onChange: (value: string) => void;
-  ariaLabel?: string;
-  searchable?: boolean;
-  searchPlaceholder?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) {
-      setSearch("");
-      return;
-    }
-    const onPointerDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
-  const selected = options.find(opt => opt.value === value) ?? options[0];
-  const filteredOptions = useMemo(() => {
-    if (!searchable || !search.trim()) return options;
-    const q = search.trim().toLowerCase();
-    return options.filter(opt => opt.label.toLowerCase().includes(q));
-  }, [options, searchable, search]);
-
-  return (
-    <div className="irr-select-wrap" ref={wrapRef}>
-      <button
-        type="button"
-        aria-label={ariaLabel}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => setOpen(prev => !prev)}
-        className="irr-select-trigger"
-      >
-        <span className="truncate">{selected?.label ?? "Select..."}</span>
-      </button>
-      <span
-        className={`irr-select-chevron ${open ? "irr-select-chevron-open" : ""}`}
-        aria-hidden="true"
-      >
-        <ChevronDown size={14} />
-      </span>
-
-      {open && (
-        <div role="listbox" aria-label={ariaLabel} className="irr-select-menu">
-          {searchable && (
-            <div className="p-2 pb-1.5 border-b divider-line">
-              <div className="relative flex items-center">
-                <Search
-                  size={15}
-                  className="txt-muted absolute left-3 pointer-events-none"
-                />
-                <input
-                  type="search"
-                  autoFocus
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                  onClick={e => e.stopPropagation()}
-                  placeholder={searchPlaceholder}
-                  className="irr-input irr-input-search"
-                  style={{ minHeight: 36, fontSize: 13 }}
-                />
-              </div>
-            </div>
-          )}
-          {filteredOptions.length === 0 ? (
-            <div className="px-3 py-2.5 text-xs txt-muted text-center">
-              No matching files
-            </div>
-          ) : (
-            filteredOptions.map(opt => {
-              const isSelected = opt.value === value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  onClick={() => {
-                    onChange(opt.value);
-                    setOpen(false);
-                  }}
-                  className={`irr-select-option ${
-                    isSelected ? "irr-select-option-selected" : ""
-                  }`}
-                >
-                  <span className="truncate">{opt.label}</span>
-                  {isSelected && <Check size={14} className="shrink-0" />}
-                </button>
-              );
-            })
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
+import type { AppRoute, View } from "./lib/routing";
+import { fileSlug, formatDecryptError, now, stripFilePasswords } from "./lib/vaultUtils";
+import { useTheme } from "./hooks/useTheme";
+import { useHashRouter } from "./hooks/useHashRouter";
+import AppHeader from "./components/AppHeader";
+import BottomDock from "./components/BottomDock";
+import ConfirmDialog, { type ConfirmDialogState } from "./components/ConfirmDialog";
+import VaultLandingView, { type ChosenExternalFile } from "./components/VaultLandingView";
+import FileDetailView from "./components/FileDetailView";
+import CredentialDetailView from "./components/CredentialDetailView";
+import NewFileView from "./components/NewFileView";
+import AddCredentialView from "./components/AddCredentialView";
+import SettingsView from "./components/SettingsView";
 
 export default function App() {
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    try {
-      const saved = window.localStorage.getItem("cpassd-theme");
-      return saved ? saved === "dark" : true;
-    } catch {
-      return true;
-    }
-  });
+  const { isDark, toggleTheme } = useTheme();
 
   const [files, setFiles] = useState<VaultFile[]>([]);
   const [view, setView] = useState<View>("vault");
@@ -216,14 +46,12 @@ export default function App() {
   // File chooser & open-file state
   const [localFiles, setLocalFiles] = useState<StoredFile[]>([]);
   const [selectedLocalTarget, setSelectedLocalTarget] = useState<string>("all");
-  const [chosenExternalFile, setChosenExternalFile] = useState<{
-    name: string;
-    envelope: Envelope;
-  } | null>(null);
+  const [chosenExternalFile, setChosenExternalFile] = useState<ChosenExternalFile | null>(null);
+  const [ephemeralFileIds, setEphemeralFileIds] = useState<string[]>([]);
+  const ephemeralEnvelopesRef = useRef<Map<string, Envelope>>(new Map());
   const [pin, setPin] = useState("");
   const [paddingInput, setPaddingInput] = useState("");
   const [openError, setOpenError] = useState("");
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // New file form state
   const [fileName, setFileName] = useState("");
@@ -253,13 +81,9 @@ export default function App() {
   const webAuthnBusy = webAuthnBusyKind !== null;
 
   const [notice, setNotice] = useState("");
-  const [confirmDialog, setConfirmDialog] = useState<{
-    title: string;
-    message: string;
-    confirmLabel: string;
-    danger?: boolean;
-  } | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const confirmResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
+
   const [lockVersion, setLockVersion] = useState(0);
   const lockVersionRef = useRef(0);
   const clipboardTimerRef = useRef<number | undefined>(undefined);
@@ -269,19 +93,7 @@ export default function App() {
 
   const selectedFile = files.find(f => f.id === selectedFileId) ?? null;
   const selectedCred = selectedFile?.credentials.find(c => c.id === selectedCredId) ?? null;
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", isDark);
-    const themeMeta = document.querySelector('meta[name="theme-color"]');
-    if (themeMeta) {
-      themeMeta.setAttribute("content", isDark ? "#121412" : "#FAF9F6");
-    }
-    try {
-      window.localStorage.setItem("cpassd-theme", isDark ? "dark" : "light");
-    } catch {
-      /* ignore storage errors */
-    }
-  }, [isDark]);
+  const isSelectedFileViewOnly = selectedFile ? ephemeralFileIds.includes(selectedFile.id) : false;
 
   const refreshMetadata = useCallback(async () => {
     await db.settings.delete("default-password-padding").catch(() => undefined);
@@ -325,28 +137,103 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [notice]);
 
-  const handleChooseFile = async (file?: File) => {
+  const lockOpenedFiles = useCallback(() => {
+    lockVersionRef.current += 1;
+    setLockVersion(lockVersionRef.current);
+    activeSecret.current = "";
+    fileSecrets.current.clear();
+    ephemeralEnvelopesRef.current.clear();
+    setEphemeralFileIds([]);
+    setChosenExternalFile(prev => (prev?.mode === "view" ? null : prev));
+    setFiles([]);
+    setSelectedFileId(null);
+    setSelectedCredId(null);
+    setEditingCred(false);
+    setQuery("");
+    // Clear all credential form fields & sensitive React state (C-02)
+    setTitle("");
+    setLoginId("");
+    setPassword("");
+    setTags("");
+    setDescription("");
+    setPin("");
+    setPaddingInput("");
+    setFormPin("");
+    setFormPadding("");
+    setDefaultPin("");
+    setDefaultPadding("");
+    setSettingsPinDraft("");
+    setSettingsPaddingDraft("");
+    setSettingsVerified(false);
+  }, []);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden" && !systemDialogActive.current) {
+        lockOpenedFiles();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearTimeout(clipboardTimerRef.current);
+    };
+  }, [lockOpenedFiles]);
+
+  const askConfirm = useCallback(
+    (opts: ConfirmDialogState) =>
+      new Promise<boolean>(resolve => {
+        confirmResolverRef.current = resolve;
+        setConfirmDialog(opts);
+      }),
+    []
+  );
+
+  const settleConfirm = useCallback((confirmed: boolean) => {
+    setConfirmDialog(null);
+    const resolver = confirmResolverRef.current;
+    confirmResolverRef.current = null;
+    resolver?.(confirmed);
+  }, []);
+
+  const resetCredentialFields = () => {
+    setTitle("");
+    setLoginId("");
+    setPassword("");
+    setTags("");
+    setDescription("");
+  };
+
+  const navigateTo = (nextView: View) => {
+    if (nextView !== "settings") {
+      setSettingsVerified(false);
+      setSettingsPinDraft("");
+      setSettingsPaddingDraft("");
+    }
+    setView(nextView);
+  };
+
+  const handleChooseFile = async (file: File | undefined, mode: "view" | "import") => {
     if (!file) return;
     setOpenError("");
     try {
       if (file.size > 2_000_000) throw new Error("Selected file exceeds 2 MB.");
       const envelope = validateEnvelope(JSON.parse(await file.text()));
-      setChosenExternalFile({ name: file.name, envelope });
+      setChosenExternalFile({ name: file.name, envelope, mode });
       setSelectedLocalTarget("external");
     } catch (e) {
       setOpenError(e instanceof Error ? e.message : "Could not read selected file.");
     }
   };
 
-  const stripFilePasswords = (file: VaultFile): VaultFile => ({
-    ...file,
-    credentials: file.credentials.map(c => ({ ...c, password: "" }))
-  });
-
   const readFullFileFromDb = useCallback(async (fileId: string): Promise<VaultFile> => {
     const secret = fileSecrets.current.get(fileId);
     if (!secret?.pin || !secret?.padding) {
       throw new Error("Missing encryption credentials for this file.");
+    }
+    const ephemeralEnvelope = ephemeralEnvelopesRef.current.get(fileId);
+    if (ephemeralEnvelope) {
+      return decryptVaultFile(ephemeralEnvelope, secret.pin, secret.padding);
     }
     const row = (await db.files.get(fileId)) ?? (await db.credentials.get(fileId));
     if (!row) {
@@ -370,16 +257,27 @@ export default function App() {
     const startLockVersion = lockVersionRef.current;
     try {
       const opened: VaultFile[] = [];
+      let openedViewOnly = false;
 
       if (chosenExternalFile && selectedLocalTarget === "external") {
         const decrypted = await decryptVaultFile(chosenExternalFile.envelope, p, pad);
         if (lockVersionRef.current !== startLockVersion) return;
-        await db.files.put({
-          id: decrypted.id,
-          name: decrypted.name,
-          envelope: chosenExternalFile.envelope
-        });
-        if (lockVersionRef.current !== startLockVersion) return;
+        if (chosenExternalFile.mode === "view") {
+          openedViewOnly = true;
+          ephemeralEnvelopesRef.current.set(decrypted.id, chosenExternalFile.envelope);
+          setEphemeralFileIds(prev => (prev.includes(decrypted.id) ? prev : [...prev, decrypted.id]));
+          setChosenExternalFile(null);
+          setSelectedLocalTarget("all");
+        } else {
+          ephemeralEnvelopesRef.current.delete(decrypted.id);
+          setEphemeralFileIds(prev => prev.filter(id => id !== decrypted.id));
+          await db.files.put({
+            id: decrypted.id,
+            name: decrypted.name,
+            envelope: chosenExternalFile.envelope
+          });
+          if (lockVersionRef.current !== startLockVersion) return;
+        }
         fileSecrets.current.set(decrypted.id, { pin: p, padding: pad });
         opened.push(decrypted);
       } else {
@@ -413,7 +311,6 @@ export default function App() {
       }
 
       if (lockVersionRef.current !== startLockVersion) return;
-      // Store only non-password metadata in React state; decrypt passwords on demand (H-02)
       setFiles(prev => {
         const map = new Map(prev.map(f => [f.id, f]));
         for (const item of opened) map.set(item.id, stripFilePasswords(item));
@@ -423,15 +320,16 @@ export default function App() {
       setSelectedCredId(null);
       setPin("");
       setPaddingInput("");
-      await refreshMetadata();
-      setNotice(`Opened "${opened[0].name}" (${opened[0].credentials.length} credentials).`);
+      if (openedViewOnly) {
+        setNotice(
+          `Opened "${opened[0].name}" in view-only mode (not saved · ${opened[0].credentials.length} credentials).`
+        );
+      } else {
+        await refreshMetadata();
+        setNotice(`Opened "${opened[0].name}" (${opened[0].credentials.length} credentials).`);
+      }
     } catch (e) {
-      const msg =
-        e instanceof Error && e.name === "OperationError"
-          ? "Decryption failed. Incorrect PIN or password padding, or the file is corrupted."
-          : e instanceof Error && e.message.trim()
-            ? e.message
-            : "Decryption failed. Check your PIN and password padding.";
+      const msg = formatDecryptError(e);
       setOpenError(msg);
       setNotice(msg);
     }
@@ -521,62 +419,6 @@ export default function App() {
       }
     }
   };
-
-  const lockOpenedFiles = useCallback(() => {
-    lockVersionRef.current += 1;
-    setLockVersion(lockVersionRef.current);
-    activeSecret.current = "";
-    fileSecrets.current.clear();
-    setFiles([]);
-    setSelectedFileId(null);
-    setSelectedCredId(null);
-    setEditingCred(false);
-    setQuery("");
-    // Clear all credential form fields & sensitive React state (C-02)
-    setTitle("");
-    setLoginId("");
-    setPassword("");
-    setTags("");
-    setDescription("");
-    setPin("");
-    setPaddingInput("");
-    setFormPin("");
-    setFormPadding("");
-    setDefaultPin("");
-    setDefaultPadding("");
-    setSettingsPinDraft("");
-    setSettingsPaddingDraft("");
-    setSettingsVerified(false);
-  }, []);
-
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden" && !systemDialogActive.current) {
-        lockOpenedFiles();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.clearTimeout(clipboardTimerRef.current);
-    };
-  }, [lockOpenedFiles]);
-
-  const askConfirm = useCallback(
-    (opts: { title: string; message: string; confirmLabel: string; danger?: boolean }) =>
-      new Promise<boolean>(resolve => {
-        confirmResolverRef.current = resolve;
-        setConfirmDialog(opts);
-      }),
-    []
-  );
-
-  const settleConfirm = useCallback((confirmed: boolean) => {
-    setConfirmDialog(null);
-    const resolver = confirmResolverRef.current;
-    confirmResolverRef.current = null;
-    resolver?.(confirmed);
-  }, []);
 
   const openSettingsWithWebAuthn = async () => {
     if (view === "settings" && settingsVerified) return;
@@ -746,23 +588,6 @@ export default function App() {
       setWebAuthnPaddingModeLabel("");
       setNotice("Stored default password padding cleared.");
     }
-  };
-
-  const resetCredentialFields = () => {
-    setTitle("");
-    setLoginId("");
-    setPassword("");
-    setTags("");
-    setDescription("");
-  };
-
-  const navigateTo = (nextView: View) => {
-    if (nextView !== "settings") {
-      setSettingsVerified(false);
-      setSettingsPinDraft("");
-      setSettingsPaddingDraft("");
-    }
-    setView(nextView);
   };
 
   const openNewFileScreen = useCallback(() => {
@@ -1024,10 +849,7 @@ export default function App() {
     const row = (await db.files.get(fileId)) ?? (await db.credentials.get(fileId));
     if (!row) return;
     const file = files.find(f => f.id === fileId);
-    const slug = (file?.name || fileId)
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
+    const slug = fileSlug(file?.name || fileId);
     const blob = new Blob([JSON.stringify(row.envelope, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1086,15 +908,101 @@ export default function App() {
   const canGoBack =
     view === "new-file" ||
     view === "add-cred" ||
+    (view === "settings" && settingsVerified) ||
     (view === "vault" && (selectedCred !== null || selectedFile !== null));
 
+  const currentRoute: AppRoute = (() => {
+    if (view === "new-file") return "/new-file";
+    if (view === "add-cred") return "/file/add-credential";
+    if (view === "settings" && settingsVerified) return "/settings";
+    if (selectedFile && selectedCred) {
+      return editingCred ? "/file/credential/edit" : "/file/credential";
+    }
+    if (selectedFile) return "/file";
+    return "/";
+  })();
+
+  const applyRouteFromHistory = useCallback(
+    (target: AppRoute) => {
+      if (target === "/") {
+        setSettingsVerified(false);
+        setSettingsPinDraft("");
+        setSettingsPaddingDraft("");
+        if (selectedFile || view !== "vault") {
+          lockOpenedFiles();
+          setView("vault");
+        }
+        return;
+      }
+
+      if (target === "/new-file") {
+        setSettingsVerified(false);
+        setSettingsPinDraft("");
+        setSettingsPaddingDraft("");
+        setView("new-file");
+        return;
+      }
+
+      if (target === "/settings") {
+        // Never allow back/forward history to bypass WebAuthn Settings verification.
+        if (!settingsVerified) {
+          replaceRoot();
+          setView("vault");
+          return;
+        }
+        setView("settings");
+        return;
+      }
+
+      // All /file* routes require an already-decrypted file in memory.
+      if (!selectedFile) {
+        replaceRoot();
+        setView("vault");
+        return;
+      }
+
+      if (target === "/file/add-credential") {
+        setView("add-cred");
+        return;
+      }
+
+      if (target === "/file") {
+        setEditingCred(false);
+        setSelectedCredId(null);
+        setView("vault");
+        return;
+      }
+
+      if (!selectedCred) {
+        replaceRoute("/file");
+        setEditingCred(false);
+        setView("vault");
+        return;
+      }
+
+      setEditingCred(target === "/file/credential/edit");
+      setView("vault");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedFile, selectedCred, settingsVerified, view, lockOpenedFiles]
+  );
+
+  const { replaceRoot, replaceRoute, goBackInHistory } = useHashRouter({
+    currentRoute,
+    onRouteFromHistory: applyRouteFromHistory,
+    hasOpenDialog: confirmDialog !== null,
+    onDismissDialog: () => settleConfirm(false)
+  });
+
   const handleBack = () => {
-    if (view === "new-file") {
+    if (!canGoBack) return;
+    if (goBackInHistory()) return;
+    if (view === "new-file" || view === "add-cred" || view === "settings") {
       navigateTo("vault");
       return;
     }
-    if (view === "add-cred") {
-      navigateTo("vault");
+    if (editingCred && selectedCred) {
+      setEditingCred(false);
       return;
     }
     if (selectedCred) {
@@ -1107,51 +1015,17 @@ export default function App() {
     }
   };
 
-  const fileSlug = (name: string) =>
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "vault";
-
   return (
     <div className="vault-shell">
       <div className="vault-frame">
-        {/* Asymmetrical Brand / Contextual Header */}
-        <header className="vault-header">
-          <div className="flex items-center gap-3 min-w-0">
-            {canGoBack ? (
-              <button
-                type="button"
-                onClick={handleBack}
-                aria-label="Go back"
-                className="btn-irr-icon"
-              >
-                <ArrowLeft size={19} />
-              </button>
-            ) : (
-              <BrandCrest />
-            )}
-
-            <div className="flex flex-col min-w-0">
-              <span className="eyebrow-label truncate">PRIVATE · LOCAL · ENCRYPTED</span>
-              <h1 className="header-title truncate">{screenTitle}</h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {!canGoBack && view === "vault" && <span className="badge-aes">AES-256</span>}
-            <button
-              type="button"
-              onClick={() => setIsDark(prev => !prev)}
-              aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
-              title={isDark ? "Light mode" : "Dark mode"}
-              className="btn-irr-icon w-9 h-9"
-            >
-              {isDark ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
-            {canGoBack && <BrandCrest size="sm" />}
-          </div>
-        </header>
+        <AppHeader
+          view={view}
+          screenTitle={screenTitle}
+          canGoBack={canGoBack}
+          isDark={isDark}
+          onBack={handleBack}
+          onToggleTheme={toggleTheme}
+        />
 
         {/* Status Toast Notice */}
         {notice && (
@@ -1171,1212 +1045,183 @@ export default function App() {
           </div>
         )}
 
-        {/* Main Content */}
         <main className="flex-1 px-4 py-4 pb-28 flex flex-col gap-4">
-          {/* ==========================================================
-              VIEW 1: VAULT — UNLOCK / LANDING
-             ========================================================== */}
           {view === "vault" && !selectedFile && (
-            <>
-              {/* Asymmetrical 7/5 Bento Quick Strip */}
-              <div className="grid grid-cols-12 gap-2 items-stretch">
-                <div className="col-span-7 irr-card p-4 flex flex-col justify-between gap-1.5">
-                  <div className="flex items-center gap-1.5 txt-primary">
-                    <ShieldCheck size={16} className="shrink-0" />
-                    <span className="text-[11px] font-semibold uppercase tracking-wider">
-                      Local-first
-                    </span>
-                  </div>
-                  <p className="text-xs txt-muted m-0 leading-relaxed">
-                    Encrypted in IndexedDB on this device.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={openNewFileScreen}
-                  className="col-span-5 bento-secondary-btn p-4 flex flex-col justify-between items-start text-left gap-2"
-                >
-                  <FilePlus2 size={20} />
-                  <span className="text-xs font-semibold tracking-wide">New file</span>
-                </button>
-              </div>
-
-              {/* Irregular Chamfered Unlock Card */}
-              <section className="irr-card p-4 flex flex-col gap-4 relative">
-                <div className="foil-banner p-2.5 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="crest-icon-primary">
-                      <FileKey2 size={17} />
-                    </div>
-                    <h2 className="text-base font-semibold txt-surface m-0 truncate">
-                      Open an encrypted file
-                    </h2>
-                  </div>
-                  <KeyRound size={17} className="txt-secondary shrink-0" />
-                </div>
-
-                <form
-                  className="flex flex-col gap-4"
-                  onSubmit={e => {
-                    e.preventDefault();
-                    void openFileWithCredentials(pin, paddingInput);
-                  }}
-                >
-                  {/* File selector well */}
-                  <div className="well-box flex flex-col gap-2">
-                    {localFiles.length > 0 && (
-                      <IrregularSelect
-                        ariaLabel="Saved local files"
-                        searchable
-                        searchPlaceholder="Search files..."
-                        value={selectedLocalTarget}
-                        onChange={val => {
-                          setSelectedLocalTarget(val);
-                          if (val !== "external") setChosenExternalFile(null);
-                        }}
-                        options={[
-                          {
-                            value: "all",
-                            label: `All saved local files (${localFiles.length})`
-                          },
-                          ...localFiles.map((row, idx) => ({
-                            value: row.id,
-                            label: row.name || `Local file ${idx + 1} (${row.id.slice(0, 8)})`
-                          })),
-                          ...(chosenExternalFile
-                            ? [
-                                {
-                                  value: "external",
-                                  label: `External: ${chosenExternalFile.name}`
-                                }
-                              ]
-                            : [])
-                        ]}
-                      />
-                    )}
-
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="application/json,.json"
-                      className="hidden-input"
-                      onChange={e => {
-                        void handleChooseFile(e.target.files?.[0]);
-                        e.target.value = "";
-                      }}
-                    />
-
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="btn-irr-secondary flex-1 min-w-0"
-                      >
-                        <Upload size={16} className="txt-primary shrink-0" />
-                        <span className="truncate">
-                          {chosenExternalFile ? chosenExternalFile.name : "Choose .json file"}
-                        </span>
-                      </button>
-                      {chosenExternalFile && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setChosenExternalFile(null);
-                            setSelectedLocalTarget("all");
-                          }}
-                          title="Clear chosen file"
-                          aria-label="Clear chosen file"
-                          className="btn-irr-icon w-11 h-11"
-                        >
-                          <X size={16} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Staggered Asymmetric 5/7 WebAuthn Quick-Unlock Bar */}
-                  {(chosenExternalFile || localFiles.length > 0) && (
-                    <div
-                      className="well-box grid grid-cols-12 gap-1 p-1"
-                      aria-label="WebAuthn unlock mode"
-                    >
-                      <button
-                        type="button"
-                        disabled={webAuthnBusy}
-                        onClick={() => void retrieveWebAuthnSecret("pin", "open")}
-                        className="col-span-5 webauthn-pill-active"
-                      >
-                        <Fingerprint size={16} className="shrink-0" />
-                        <span className="truncate">
-                          {webAuthnBusyKind === "pin" ? "Verifying..." : "PIN"}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={webAuthnBusy}
-                        onClick={() => void retrieveWebAuthnSecret("padding", "open")}
-                        className="col-span-7 webauthn-pill-inactive"
-                      >
-                        <Fingerprint size={16} className="shrink-0" />
-                        <span className="truncate">
-                          {webAuthnBusyKind === "padding" ? "Verifying..." : "WebAuthn Padding"}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-
-                  {/* PIN & Padding Inputs */}
-                  <div className="flex flex-col gap-3.5">
-                    <label className="flex flex-col gap-1.5">
-                      <span className="text-xs font-semibold txt-surface tracking-wide">
-                        Four-digit PIN
-                      </span>
-                      <input
-                        type="password"
-                        value={pin}
-                        onChange={e => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                        inputMode="numeric"
-                        maxLength={4}
-                        placeholder="••••"
-                        className="irr-input irr-input-mono"
-                      />
-                    </label>
-
-                    <label className="flex flex-col gap-1.5">
-                      <span className="text-xs font-semibold txt-surface tracking-wide">
-                        Password padding
-                      </span>
-                      <input
-                        type="password"
-                        value={paddingInput}
-                        onChange={e => setPaddingInput(e.target.value)}
-                        placeholder="Enter your password padding"
-                        className="irr-input"
-                      />
-                    </label>
-                  </div>
-
-                  {openError && <div className="error-box">{openError}</div>}
-
-                  <button type="submit" className="btn-irr-primary w-full">
-                    <LockOpen size={17} />
-                    <span>Decrypt &amp; open file</span>
-                  </button>
-                </form>
-              </section>
-
-              {/* Opened files list */}
-              {files.length > 0 && (
-                <section className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h2 className="section-heading">Opened files</h2>
-                      <p className="text-xs txt-muted m-0">
-                        Tap a file to view or scratch credentials.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={openNewFileScreen}
-                      className="btn-irr-primary min-h-[38px] px-3 py-2 text-xs"
-                    >
-                      <Plus size={15} /> New file
-                    </button>
-                  </div>
-
-                  <label className="relative flex items-center">
-                    <span className="sr-only">Search opened files or credentials</span>
-                    <Search
-                      size={16}
-                      className="txt-muted absolute left-3 pointer-events-none"
-                    />
-                    <input
-                      type="search"
-                      value={query}
-                      onChange={e => setQuery(e.target.value)}
-                      placeholder="Search opened files or credentials..."
-                      className="irr-input pl-10"
-                    />
-                  </label>
-
-                  <div className="flex flex-col gap-2.5">
-                    {filteredFiles.map((f, idx) => {
-                      const isAlt = idx % 2 === 1;
-                      return (
-                        <button
-                          type="button"
-                          key={f.id}
-                          onClick={() => {
-                            setSelectedFileId(f.id);
-                            setSelectedCredId(null);
-                          }}
-                          className={`w-full text-left flex items-center justify-between gap-3 p-3.5 ${
-                            isAlt
-                              ? "irr-card-alt irr-card-rail-secondary"
-                              : "irr-card irr-card-rail-primary"
-                          }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div
-                              className={isAlt ? "crest-icon-secondary" : "crest-icon-primary"}
-                            >
-                              <FolderKey size={18} />
-                            </div>
-                            <div className="flex flex-col min-w-0">
-                              <strong className="text-[15px] font-semibold txt-surface truncate">
-                                {f.name}
-                              </strong>
-                              <span className="txt-mono text-xs txt-muted truncate">
-                                {f.credentials.length}{" "}
-                                {f.credentials.length === 1 ? "credential" : "credentials"} ·{" "}
-                                {new Date(f.updatedAt).toLocaleDateString()}
-                              </span>
-                            </div>
-                          </div>
-                          <ChevronRight size={18} className="txt-muted shrink-0" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-            </>
+            <VaultLandingView
+              localFiles={localFiles}
+              selectedLocalTarget={selectedLocalTarget}
+              onSelectLocalTarget={val => {
+                setSelectedLocalTarget(val);
+                if (val !== "external") setChosenExternalFile(null);
+              }}
+              chosenExternalFile={chosenExternalFile}
+              onChooseFile={handleChooseFile}
+              onClearExternalFile={() => {
+                setChosenExternalFile(null);
+                setSelectedLocalTarget("all");
+              }}
+              pin={pin}
+              onPinChange={setPin}
+              paddingInput={paddingInput}
+              onPaddingChange={setPaddingInput}
+              openError={openError}
+              onOpenSubmit={() => openFileWithCredentials(pin, paddingInput)}
+              webAuthnBusy={webAuthnBusy}
+              webAuthnBusyKind={webAuthnBusyKind}
+              onRetrieveWebAuthnSecret={kind => retrieveWebAuthnSecret(kind, "open")}
+              files={files}
+              filteredFiles={filteredFiles}
+              query={query}
+              onQueryChange={setQuery}
+              onSelectFile={id => {
+                setSelectedFileId(id);
+                setSelectedCredId(null);
+              }}
+              onOpenNewFile={openNewFileScreen}
+            />
           )}
 
-          {/* ==========================================================
-              VIEW 2: OPENED ENCRYPTED FILE DETAIL
-             ========================================================== */}
           {view === "vault" && selectedFile && !selectedCred && (
-            <>
-              {/* Asymmetrical 8/4 Bento File Summary */}
-              <div className="grid grid-cols-12 gap-2 items-stretch">
-                <section className="col-span-8 irr-card p-4 flex flex-col justify-between gap-1 min-w-0">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider txt-secondary">
-                    Encrypted File
-                  </span>
-                  <h2 className="section-heading truncate">{selectedFile.name}</h2>
-                  <span className="txt-mono text-xs txt-muted truncate">
-                    {fileSlug(selectedFile.name)}.json
-                  </span>
-                </section>
-
-                <section className="col-span-4 bento-primary-alt p-4 flex flex-col justify-between items-end text-right">
-                  <LockOpen size={18} />
-                  <div className="flex flex-col items-end">
-                    <span className="text-xl font-bold tabular-nums leading-tight">
-                      {selectedFile.credentials.length}
-                    </span>
-                    <span className="text-[11px] font-semibold">
-                      {selectedFile.credentials.length === 1 ? "entry" : "entries"}
-                    </span>
-                  </div>
-                </section>
-              </div>
-
-              {/* Action Row */}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => openAddCredentialScreen(selectedFile.id)}
-                  className="btn-irr-primary flex-1 min-h-[44px]"
-                >
-                  <Plus size={17} />
-                  <span>Add credential</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void exportFile(selectedFile.id)}
-                  className="btn-irr-secondary"
-                >
-                  <Download size={16} className="txt-primary" />
-                  <span>Export</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void removeFile(selectedFile.id)}
-                  aria-label="Delete encrypted file"
-                  className="btn-irr-danger w-11 h-11 p-0"
-                >
-                  <Trash2 size={17} />
-                </button>
-              </div>
-
-              {/* Filter Search Input */}
-              <label className="relative flex items-center">
-                <span className="sr-only">Filter credentials in this file</span>
-                <Search size={17} className="txt-muted absolute left-3 pointer-events-none" />
-                <input
-                  type="search"
-                  value={query}
-                  onChange={e => setQuery(e.target.value)}
-                  placeholder="Filter credentials in this file..."
-                  className="irr-input irr-input-search"
-                />
-              </label>
-
-              {/* Credentials List or Empty State */}
-              {filteredCredentials.length === 0 ? (
-                <section className="irr-card-alt p-6 text-center flex flex-col items-center gap-3">
-                  <div className="crest-icon-primary w-12 h-12">
-                    <KeyRound size={22} />
-                  </div>
-                  <div>
-                    <h3 className="text-[15px] font-semibold txt-surface m-0">
-                      {query ? "No matching credentials" : "This file is empty"}
-                    </h3>
-                    <p className="text-xs txt-muted mt-1 mb-0">
-                      {query
-                        ? "Try another filter."
-                        : "Add one or more credentials to this encrypted file."}
-                    </p>
-                  </div>
-                  {!query && (
-                    <button
-                      type="button"
-                      onClick={() => openAddCredentialScreen(selectedFile.id)}
-                      className="btn-irr-primary min-h-[44px]"
-                    >
-                      <Plus size={16} /> Add credential
-                    </button>
-                  )}
-                </section>
-              ) : (
-                <div className="flex flex-col gap-3.5">
-                  {filteredCredentials.map((c, idx) => {
-                    const isAlt = idx % 2 === 1;
-                    return (
-                      <article
-                        key={c.id}
-                        className={`p-4 flex flex-col gap-2.5 ${
-                          isAlt
-                            ? "irr-card-alt irr-card-rail-secondary"
-                            : "irr-card irr-card-rail-primary"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setSelectedCredId(c.id)}
-                          className="w-full flex items-center justify-between gap-2 text-left bg-transparent border-0 p-0"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div
-                              className={isAlt ? "crest-icon-secondary" : "crest-icon-primary"}
-                            >
-                              <KeyRound size={17} />
-                            </div>
-                            <div className="flex flex-col min-w-0">
-                              <h3 className="text-[15px] font-semibold txt-surface m-0 truncate">
-                                {c.title}
-                              </h3>
-                              <span className="txt-mono text-xs txt-muted truncate">
-                                {c.loginId || "No login ID"}
-                              </span>
-                              {c.tags.length > 0 && (
-                                <div className="flex flex-wrap gap-1 mt-1">
-                                  {c.tags.slice(0, 3).map(t => (
-                                    <span key={t} className="tag-chip">
-                                      {t}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                              {c.description && (
-                                <p className="text-xs txt-muted mt-1 mb-0 truncate">
-                                  {c.description}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                          <ChevronRight size={18} className="txt-muted shrink-0" />
-                        </button>
-
-                        <ScratchRevealPassword
-                          onReveal={() => decryptCredentialPassword(selectedFile.id, c.id)}
-                          onCovered={() => {
-                            activeSecret.current = "";
-                          }}
-                          locked={false}
-                          lockVersion={lockVersion}
-                          isDark={isDark}
-                        />
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </>
+            <FileDetailView
+              file={selectedFile}
+              isViewOnly={isSelectedFileViewOnly}
+              filteredCredentials={filteredCredentials}
+              query={query}
+              onQueryChange={setQuery}
+              lockVersion={lockVersion}
+              isDark={isDark}
+              onCloseViewOnly={lockOpenedFiles}
+              onAddCredential={() => openAddCredentialScreen(selectedFile.id)}
+              onExport={() => void exportFile(selectedFile.id)}
+              onDeleteFile={() => void removeFile(selectedFile.id)}
+              onSelectCredential={setSelectedCredId}
+              onRevealPassword={credId => decryptCredentialPassword(selectedFile.id, credId)}
+              onSecretCovered={() => {
+                activeSecret.current = "";
+              }}
+            />
           )}
 
-          {/* ==========================================================
-              VIEW 3: CREDENTIAL DETAIL / EDIT
-             ========================================================== */}
           {view === "vault" && selectedFile && selectedCred && (
-            <>
-              <div className="grid grid-cols-12 gap-2 items-stretch">
-                <section className="col-span-8 irr-card p-4 flex flex-col justify-between gap-1 min-w-0">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider txt-secondary truncate">
-                    {selectedFile.name}
-                  </span>
-                  <h2 className="section-heading truncate">{selectedCred.title}</h2>
-                  <span className="txt-mono text-xs txt-muted">
-                    Updated {new Date(selectedCred.updatedAt).toLocaleDateString()}
-                  </span>
-                </section>
-                <div className="col-span-4 bento-primary-alt p-4 flex items-center justify-center">
-                  <KeyRound size={26} />
-                </div>
-              </div>
-
-              {editingCred ? (
-                <section className="irr-card irr-card-rail-primary p-4 flex flex-col gap-3.5">
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-semibold txt-surface">Title *</span>
-                    <input
-                      value={title}
-                      onChange={e => setTitle(e.target.value)}
-                      placeholder="Credential title"
-                      className="irr-input"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-semibold txt-surface">Login ID</span>
-                    <input
-                      value={loginId}
-                      onChange={e => setLoginId(e.target.value)}
-                      placeholder="Username or email"
-                      className="irr-input irr-input-mono"
-                    />
-                  </label>
-                  <div className="flex flex-col gap-1.5">
-                    <span className="text-xs font-semibold txt-surface">Password</span>
-                    <div className="flex gap-2">
-                      <input
-                        type="password"
-                        value={password}
-                        onChange={e => setPassword(e.target.value)}
-                        placeholder="Enter a strong password"
-                        className="irr-input irr-input-mono flex-1 min-w-0"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setPassword(makePassword())}
-                        className="btn-irr-accent"
-                      >
-                        <Sparkles size={14} /> Generate
-                      </button>
-                    </div>
-                  </div>
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-semibold txt-surface">
-                      Tags <span className="txt-muted font-normal">(comma separated)</span>
-                    </span>
-                    <input
-                      value={tags}
-                      onChange={e => setTags(e.target.value)}
-                      placeholder="work, dev"
-                      className="irr-input"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-semibold txt-surface">Description</span>
-                    <textarea
-                      value={description}
-                      onChange={e => setDescription(e.target.value)}
-                      rows={3}
-                      placeholder="Optional notes"
-                      className="irr-input"
-                    />
-                  </label>
-
-                  <div className="flex gap-2 pt-2">
-                    <button
-                      type="button"
-                      className="btn-irr-secondary flex-1"
-                      onClick={() => {
-                        setEditingCred(false);
-                        resetCredentialFields();
-                      }}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-irr-primary flex-1 min-h-[44px]"
-                      onClick={() => void saveEditedCredential()}
-                    >
-                      <ShieldCheck size={16} /> Save changes
-                    </button>
-                  </div>
-                </section>
-              ) : (
-                <section className="irr-card irr-card-rail-primary p-4 flex flex-col gap-4">
-                  <div className="flex items-start justify-between gap-3 pb-3.5 border-b divider-line">
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider txt-muted block mb-1">
-                        Login ID
-                      </span>
-                      <strong className="txt-mono text-sm txt-surface break-all">
-                        {selectedCred.loginId || "Not provided"}
-                      </strong>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void copy(selectedCred.loginId)}
-                      className="btn-irr-secondary min-h-[36px] px-3 py-1.5 text-xs shrink-0"
-                    >
-                      <Copy size={14} className="txt-primary" /> Copy
-                    </button>
-                  </div>
-
-                  <div className="pb-3.5 border-b divider-line">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider txt-muted block mb-2">
-                      Password · Scratch to reveal
-                    </span>
-                    <ScratchRevealPassword
-                      onReveal={() => decryptCredentialPassword(selectedFile.id, selectedCred.id)}
-                      onCovered={() => {
-                        activeSecret.current = "";
-                      }}
-                      locked={false}
-                      lockVersion={lockVersion}
-                      isDark={isDark}
-                    />
-                  </div>
-
-                  <div className="pb-3.5 border-b divider-line">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider txt-muted block mb-1.5">
-                      Tags
-                    </span>
-                    {selectedCred.tags.length ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {selectedCred.tags.map(t => (
-                          <span key={t} className="tag-chip">
-                            {t}
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="text-xs txt-muted">No tags</span>
-                    )}
-                  </div>
-
-                  <div>
-                    <span className="text-[11px] font-semibold uppercase tracking-wider txt-muted block mb-1">
-                      Description
-                    </span>
-                    <p className="text-sm txt-muted m-0 whitespace-pre-wrap">
-                      {selectedCred.description || "No description"}
-                    </p>
-                  </div>
-
-                  <div className="flex gap-2 pt-3 border-t divider-line">
-                    <button
-                      type="button"
-                      className="btn-irr-secondary flex-1 px-2 text-xs"
-                      onClick={() => void startEditCredential(selectedCred)}
-                    >
-                      <Pencil size={15} className="txt-primary" /> Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-irr-secondary flex-1 px-2 text-xs"
-                      onClick={() => {
-                        void decryptCredentialPassword(selectedFile.id, selectedCred.id)
-                          .then(pw => copy(pw))
-                          .catch(e =>
-                            setNotice(
-                              e instanceof Error ? e.message : "Unable to decrypt password."
-                            )
-                          );
-                      }}
-                    >
-                      <Copy size={15} className="txt-primary" /> Copy
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-irr-danger px-3"
-                      onClick={() =>
-                        void removeCredentialFromFile(selectedFile.id, selectedCred.id)
-                      }
-                    >
-                      <Trash2 size={15} /> Delete
-                    </button>
-                  </div>
-                </section>
-              )}
-            </>
+            <CredentialDetailView
+              file={selectedFile}
+              cred={selectedCred}
+              isViewOnly={isSelectedFileViewOnly}
+              editing={editingCred}
+              title={title}
+              loginId={loginId}
+              password={password}
+              tags={tags}
+              description={description}
+              onTitleChange={setTitle}
+              onLoginIdChange={setLoginId}
+              onPasswordChange={setPassword}
+              onTagsChange={setTags}
+              onDescriptionChange={setDescription}
+              lockVersion={lockVersion}
+              isDark={isDark}
+              onStartEdit={() => void startEditCredential(selectedCred)}
+              onCancelEdit={() => {
+                setEditingCred(false);
+                resetCredentialFields();
+              }}
+              onSaveEdit={() => void saveEditedCredential()}
+              onCopyPassword={() => {
+                void decryptCredentialPassword(selectedFile.id, selectedCred.id)
+                  .then(pw => copy(pw))
+                  .catch(e =>
+                    setNotice(e instanceof Error ? e.message : "Unable to decrypt password.")
+                  );
+              }}
+              onDelete={() => void removeCredentialFromFile(selectedFile.id, selectedCred.id)}
+              onRevealPassword={() => decryptCredentialPassword(selectedFile.id, selectedCred.id)}
+              onSecretCovered={() => {
+                activeSecret.current = "";
+              }}
+            />
           )}
 
-          {/* ==========================================================
-              VIEW 4: NEW ENCRYPTED FILE
-             ========================================================== */}
           {view === "new-file" && (
-            <section className="irr-card irr-card-rail-primary p-4 flex flex-col gap-4">
-              {(hasWebAuthnPin || hasWebAuthnPadding) && (
-                <div className="flex gap-2">
-                  {hasWebAuthnPin && (
-                    <button
-                      type="button"
-                      disabled={webAuthnBusy}
-                      onClick={() => void retrieveWebAuthnSecret("pin", "new-file")}
-                      className="btn-irr-accent flex-1"
-                    >
-                      <Fingerprint size={15} />
-                      <span className="truncate">
-                        {webAuthnBusyKind === "pin" ? "Verifying..." : "Apply PIN"}
-                      </span>
-                    </button>
-                  )}
-                  {hasWebAuthnPadding && (
-                    <button
-                      type="button"
-                      disabled={webAuthnBusy}
-                      onClick={() => void retrieveWebAuthnSecret("padding", "new-file")}
-                      className="btn-irr-secondary flex-1 px-3 text-xs"
-                    >
-                      <Fingerprint size={15} className="txt-primary shrink-0" />
-                      <span className="truncate">
-                        {webAuthnBusyKind === "padding" ? "Verifying..." : "Apply padding"}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <div className="flex flex-col gap-3.5">
-                <label className="flex flex-col gap-1.5">
-                  <span className="text-xs font-semibold txt-surface">File name *</span>
-                  <input
-                    value={fileName}
-                    onChange={e => setFileName(e.target.value)}
-                    placeholder="e.g. Personal Accounts"
-                    className="irr-input"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1.5">
-                  <span className="text-xs font-semibold txt-surface">
-                    Four-digit file PIN *{" "}
-                    {defaultPin && (
-                      <span className="txt-primary font-normal">(Default applied)</span>
-                    )}
-                  </span>
-                  <input
-                    type="password"
-                    value={formPin}
-                    onChange={e => setFormPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                    inputMode="numeric"
-                    maxLength={4}
-                    placeholder="4 digits"
-                    className="irr-input irr-input-mono"
-                  />
-                </label>
-
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-xs font-semibold txt-surface">
-                    Password padding *{" "}
-                    {defaultPadding && (
-                      <span className="txt-primary font-normal">(Default applied)</span>
-                    )}
-                  </span>
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      value={formPadding}
-                      onChange={e => setFormPadding(e.target.value)}
-                      placeholder="At least 20 characters"
-                      className="irr-input flex-1 min-w-0"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setFormPadding(makePasswordPadding())}
-                      className="btn-irr-accent"
-                    >
-                      <Sparkles size={14} /> Generate
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="border-t divider-line pt-4 flex flex-col gap-3.5">
-                <div className="flex items-center gap-2 txt-primary text-sm font-semibold">
-                  <KeyRound size={16} />
-                  <span>First credential (optional)</span>
-                </div>
-
-                <label className="flex flex-col gap-1.5">
-                  <span className="text-xs font-semibold txt-surface">Credential title</span>
-                  <input
-                    value={title}
-                    onChange={e => setTitle(e.target.value)}
-                    placeholder="e.g. Email or Banking"
-                    className="irr-input"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1.5">
-                  <span className="text-xs font-semibold txt-surface">Login ID</span>
-                  <input
-                    value={loginId}
-                    onChange={e => setLoginId(e.target.value)}
-                    placeholder="Username or email"
-                    className="irr-input irr-input-mono"
-                  />
-                </label>
-
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-xs font-semibold txt-surface">Password</span>
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={e => setPassword(e.target.value)}
-                      placeholder="Enter a strong password"
-                      className="irr-input irr-input-mono flex-1 min-w-0"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setPassword(makePassword())}
-                      className="btn-irr-accent"
-                    >
-                      <Sparkles size={14} /> Generate
-                    </button>
-                  </div>
-                </div>
-
-                <label className="flex flex-col gap-1.5">
-                  <span className="text-xs font-semibold txt-surface">
-                    Tags <span className="txt-muted font-normal">(comma separated)</span>
-                  </span>
-                  <input
-                    value={tags}
-                    onChange={e => setTags(e.target.value)}
-                    placeholder="banking, personal"
-                    className="irr-input"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1.5">
-                  <span className="text-xs font-semibold txt-surface">Description</span>
-                  <textarea
-                    value={description}
-                    onChange={e => setDescription(e.target.value)}
-                    rows={2}
-                    placeholder="Optional notes"
-                    className="irr-input"
-                  />
-                </label>
-              </div>
-
-              <aside className="notice-amber p-3 flex items-start gap-2.5">
-                <CircleHelp size={16} className="shrink-0 mt-0.5" />
-                <p className="text-xs m-0 leading-relaxed">
-                  Keep your password padding safe. You need both the PIN and password padding to
-                  decrypt this file on any device.
-                </p>
-              </aside>
-
-              <div className="flex gap-2 pt-1">
-                <button
-                  type="button"
-                  className="btn-irr-secondary flex-1"
-                  onClick={() => navigateTo("vault")}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn-irr-primary flex-1 min-h-[44px]"
-                  onClick={() => void createNewFile()}
-                >
-                  <ShieldCheck size={16} /> Create file
-                </button>
-              </div>
-            </section>
+            <NewFileView
+              hasWebAuthnPin={hasWebAuthnPin}
+              hasWebAuthnPadding={hasWebAuthnPadding}
+              webAuthnBusy={webAuthnBusy}
+              webAuthnBusyKind={webAuthnBusyKind}
+              onRetrieveWebAuthnSecret={kind => void retrieveWebAuthnSecret(kind, "new-file")}
+              fileName={fileName}
+              formPin={formPin}
+              formPadding={formPadding}
+              defaultPin={defaultPin}
+              defaultPadding={defaultPadding}
+              title={title}
+              loginId={loginId}
+              password={password}
+              tags={tags}
+              description={description}
+              onFileNameChange={setFileName}
+              onFormPinChange={setFormPin}
+              onFormPaddingChange={setFormPadding}
+              onTitleChange={setTitle}
+              onLoginIdChange={setLoginId}
+              onPasswordChange={setPassword}
+              onTagsChange={setTags}
+              onDescriptionChange={setDescription}
+              onCancel={() => navigateTo("vault")}
+              onCreate={() => void createNewFile()}
+            />
           )}
 
-          {/* ==========================================================
-              VIEW 5: ADD CREDENTIAL
-             ========================================================== */}
           {view === "add-cred" && (
-            <section className="irr-card irr-card-rail-primary p-4 flex flex-col gap-3.5">
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-semibold txt-surface">Target file *</span>
-                <IrregularSelect
-                  ariaLabel="Target file"
-                  value={targetFileId}
-                  onChange={setTargetFileId}
-                  options={files.map(f => ({
-                    value: f.id,
-                    label: `${f.name} (${f.credentials.length})`
-                  }))}
-                />
-              </div>
-
-              <label className="flex flex-col gap-1.5">
-                <span className="text-xs font-semibold txt-surface">Title *</span>
-                <input
-                  value={title}
-                  onChange={e => setTitle(e.target.value)}
-                  placeholder="e.g. GitHub"
-                  className="irr-input"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1.5">
-                <span className="text-xs font-semibold txt-surface">Login ID</span>
-                <input
-                  value={loginId}
-                  onChange={e => setLoginId(e.target.value)}
-                  placeholder="Username or email"
-                  className="irr-input irr-input-mono"
-                />
-              </label>
-
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-semibold txt-surface">Password</span>
-                <div className="flex gap-2">
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={e => setPassword(e.target.value)}
-                    placeholder="Enter a strong password"
-                    className="irr-input irr-input-mono flex-1 min-w-0"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setPassword(makePassword())}
-                    className="btn-irr-accent"
-                  >
-                    <Sparkles size={14} /> Generate
-                  </button>
-                </div>
-              </div>
-
-              <label className="flex flex-col gap-1.5">
-                <span className="text-xs font-semibold txt-surface">
-                  Tags <span className="txt-muted font-normal">(comma separated)</span>
-                </span>
-                <input
-                  value={tags}
-                  onChange={e => setTags(e.target.value)}
-                  placeholder="work, dev"
-                  className="irr-input"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1.5">
-                <span className="text-xs font-semibold txt-surface">Description</span>
-                <textarea
-                  value={description}
-                  onChange={e => setDescription(e.target.value)}
-                  rows={3}
-                  placeholder="Optional notes"
-                  className="irr-input"
-                />
-              </label>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  className="btn-irr-secondary flex-1"
-                  onClick={() => navigateTo("vault")}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn-irr-primary flex-1 min-h-[44px]"
-                  onClick={() => void saveCredentialToFile()}
-                >
-                  <ShieldCheck size={16} /> Save to file
-                </button>
-              </div>
-            </section>
+            <AddCredentialView
+              files={files}
+              targetFileId={targetFileId}
+              onTargetFileIdChange={setTargetFileId}
+              title={title}
+              loginId={loginId}
+              password={password}
+              tags={tags}
+              description={description}
+              onTitleChange={setTitle}
+              onLoginIdChange={setLoginId}
+              onPasswordChange={setPassword}
+              onTagsChange={setTags}
+              onDescriptionChange={setDescription}
+              onCancel={() => navigateTo("vault")}
+              onSave={() => void saveCredentialToFile()}
+            />
           )}
 
-          {/* ==========================================================
-              VIEW 6: WEBAUTHN SETTINGS
-             ========================================================== */}
           {view === "settings" && settingsVerified && (
-            <>
-              {/* Asymmetrical 7/5 Bento Status Strip */}
-              <div className="grid grid-cols-12 gap-2 items-stretch">
-                <div className="col-span-7 bento-primary p-4 flex flex-col justify-between gap-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider">
-                    Hardware Key
-                  </span>
-                  <span className="text-[15px] font-semibold">WebAuthn PRF</span>
-                </div>
-                <div className="col-span-5 bento-low-alt p-4 flex flex-col justify-between items-end text-right">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider txt-secondary">
-                    Reveal
-                  </span>
-                  <span className="text-[15px] font-semibold txt-surface tabular-nums">
-                    10 sec
-                  </span>
-                </div>
-              </div>
-
-              {/* Default Password (PIN) Card */}
-              <section className="irr-card irr-card-rail-primary p-4 flex flex-col gap-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex flex-col gap-1 min-w-0">
-                    <h2 className="text-[15px] font-semibold txt-surface m-0">
-                      Default password (PIN)
-                    </h2>
-                    <p className="text-xs txt-muted m-0 leading-relaxed">
-                      Store your default 4-digit PIN encrypted with its own WebAuthn credential.
-                    </p>
-                  </div>
-                  <span
-                    className={hasWebAuthnPin ? "badge-status-active" : "badge-status-muted"}
-                  >
-                    {hasWebAuthnPin ? webAuthnPinModeLabel || "WebAuthn" : "Not set"}
-                  </span>
-                </div>
-
-                <label className="flex flex-col gap-1.5">
-                  <span className="text-xs font-semibold txt-surface">
-                    Default four-digit PIN (password)
-                  </span>
-                  <input
-                    type="password"
-                    value={settingsPinDraft}
-                    onChange={e =>
-                      setSettingsPinDraft(e.target.value.replace(/\D/g, "").slice(0, 4))
-                    }
-                    inputMode="numeric"
-                    maxLength={4}
-                    placeholder="4 digits"
-                    className="irr-input irr-input-mono"
-                  />
-                </label>
-
-                <div className="flex flex-col gap-2">
-                  <button
-                    type="button"
-                    disabled={webAuthnBusy}
-                    onClick={() => void saveWebAuthnSecret("pin")}
-                    className="btn-irr-primary w-full min-h-[44px]"
-                  >
-                    <Fingerprint size={17} />
-                    <span>
-                      {webAuthnBusyKind === "pin"
-                        ? "Verifying WebAuthn..."
-                        : "Save PIN with WebAuthn"}
-                    </span>
-                  </button>
-
-                  {hasWebAuthnPin && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={webAuthnBusy}
-                        onClick={() => void retrieveWebAuthnSecret("pin", "settings")}
-                        className="btn-irr-secondary flex-1 px-2 text-xs"
-                      >
-                        <Fingerprint size={15} className="txt-primary shrink-0" />
-                        <span className="truncate">Retrieve PIN (WebAuthn)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void clearWebAuthnSecret("pin")}
-                        className="btn-irr-danger"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* Default Password Padding Card */}
-              <section className="irr-card-alt irr-card-rail-secondary p-4 flex flex-col gap-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex flex-col gap-1 min-w-0">
-                    <h2 className="text-[15px] font-semibold txt-surface m-0">
-                      Default password padding
-                    </h2>
-                    <p className="text-xs txt-muted m-0 leading-relaxed">
-                      Store your default password padding encrypted with its own WebAuthn
-                      credential.
-                    </p>
-                  </div>
-                  <span
-                    className={
-                      hasWebAuthnPadding ? "badge-status-active" : "badge-status-muted"
-                    }
-                  >
-                    {hasWebAuthnPadding ? webAuthnPaddingModeLabel || "WebAuthn" : "Not set"}
-                  </span>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-xs font-semibold txt-surface">
-                    Default password padding (min 20 chars)
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="password"
-                      value={settingsPaddingDraft}
-                      onChange={e => setSettingsPaddingDraft(e.target.value)}
-                      placeholder="Enter or generate password padding"
-                      aria-label="Default password padding"
-                      className="irr-input flex-1 min-w-0"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setSettingsPaddingDraft(makePasswordPadding())}
-                      className="btn-irr-accent"
-                    >
-                      <Sparkles size={14} />
-                      <span>Generate</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <button
-                    type="button"
-                    disabled={webAuthnBusy}
-                    onClick={() => void saveWebAuthnSecret("padding")}
-                    className="btn-irr-primary w-full min-h-[44px]"
-                  >
-                    <Fingerprint size={17} />
-                    <span>
-                      {webAuthnBusyKind === "padding"
-                        ? "Verifying WebAuthn..."
-                        : "Save padding with WebAuthn"}
-                    </span>
-                  </button>
-
-                  {hasWebAuthnPadding && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={webAuthnBusy}
-                        onClick={() => void retrieveWebAuthnSecret("padding", "settings")}
-                        className="btn-irr-secondary flex-1 px-2 text-xs"
-                      >
-                        <Fingerprint size={15} className="txt-primary shrink-0" />
-                        <span className="truncate">Retrieve padding (WebAuthn)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void clearWebAuthnSecret("padding")}
-                        className="btn-irr-danger"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* Security Notice Card */}
-              <aside className="notice-amber p-4 flex items-start gap-2.5">
-                <Info size={18} className="shrink-0 mt-0.5" />
-                <p className="text-xs m-0 leading-relaxed">
-                  Passwords cover again after 10 seconds. Browser apps cannot guarantee physical
-                  memory zeroization or prevent OS screenshots.
-                </p>
-              </aside>
-            </>
+            <SettingsView
+              hasWebAuthnPin={hasWebAuthnPin}
+              hasWebAuthnPadding={hasWebAuthnPadding}
+              webAuthnPinModeLabel={webAuthnPinModeLabel}
+              webAuthnPaddingModeLabel={webAuthnPaddingModeLabel}
+              settingsPinDraft={settingsPinDraft}
+              settingsPaddingDraft={settingsPaddingDraft}
+              onSettingsPinDraftChange={setSettingsPinDraft}
+              onSettingsPaddingDraftChange={setSettingsPaddingDraft}
+              webAuthnBusy={webAuthnBusy}
+              webAuthnBusyKind={webAuthnBusyKind}
+              onSaveSecret={kind => void saveWebAuthnSecret(kind)}
+              onRetrieveSecret={kind => void retrieveWebAuthnSecret(kind, "settings")}
+              onClearSecret={kind => void clearWebAuthnSecret(kind)}
+            />
           )}
         </main>
 
-        {/* In-App Confirmation Modal */}
-        {confirmDialog && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
-            style={{ backgroundColor: "rgba(15, 23, 42, 0.55)", backdropFilter: "blur(4px)" }}
-            onClick={() => settleConfirm(false)}
-          >
-            <div
-              role="alertdialog"
-              aria-modal="true"
-              aria-labelledby="casslock-confirm-title"
-              aria-describedby="casslock-confirm-desc"
-              className="irr-card w-full max-w-[380px] p-5 flex flex-col gap-3"
-              onClick={e => e.stopPropagation()}
-            >
-              <h2
-                id="casslock-confirm-title"
-                className="text-[16px] font-bold txt-surface m-0"
-              >
-                {confirmDialog.title}
-              </h2>
-              <p
-                id="casslock-confirm-desc"
-                className="text-[13px] txt-muted m-0 leading-relaxed"
-              >
-                {confirmDialog.message}
-              </p>
-              <div className="flex gap-2 mt-2">
-                <button
-                  type="button"
-                  onClick={() => settleConfirm(false)}
-                  className="btn-irr-secondary flex-1 min-h-[42px]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => settleConfirm(true)}
-                  className={`${
-                    confirmDialog.danger ? "btn-irr-danger" : "btn-irr-primary"
-                  } flex-1 min-h-[42px]`}
-                >
-                  {confirmDialog.confirmLabel}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <ConfirmDialog dialog={confirmDialog} onSettle={settleConfirm} />
 
-        {/* Asymmetrical Floating Bottom Navigation Dock */}
-        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 w-full max-w-[448px] px-4 z-30 pointer-events-none">
-          <nav aria-label="Primary navigation" className="pointer-events-auto dock-container">
-            <button
-              type="button"
-              aria-current={view === "vault" ? "page" : undefined}
-              onClick={() => {
-                lockOpenedFiles();
-                navigateTo("vault");
-              }}
-              className={`dock-item ${view === "vault" ? "dock-item-active" : ""}`}
-            >
-              <LockKeyhole size={20} />
-              <span>Vault</span>
-            </button>
-
-            <button
-              type="button"
-              aria-current={view === "new-file" ? "page" : undefined}
-              onClick={openNewFileScreen}
-              className={`dock-item ${view === "new-file" ? "dock-item-active" : ""}`}
-            >
-              <FilePlus2 size={20} />
-              <span>New file</span>
-            </button>
-
-            <button
-              type="button"
-              aria-current={view === "settings" ? "page" : undefined}
-              disabled={webAuthnBusyKind === "settings"}
-              onClick={() => void openSettingsWithWebAuthn()}
-              className={`dock-item ${view === "settings" ? "dock-item-active" : ""}`}
-            >
-              <Fingerprint size={20} />
-              <span>{webAuthnBusyKind === "settings" ? "Verifying..." : "Settings"}</span>
-            </button>
-          </nav>
-        </div>
+        <BottomDock
+          view={view}
+          webAuthnBusyKind={webAuthnBusyKind}
+          onGoVault={() => {
+            lockOpenedFiles();
+            navigateTo("vault");
+          }}
+          onGoNewFile={openNewFileScreen}
+          onGoSettings={() => void openSettingsWithWebAuthn()}
+        />
       </div>
     </div>
   );
